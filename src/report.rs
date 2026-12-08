@@ -1,17 +1,13 @@
-use colored::*;
 use crate::analyzer::ImageReport;
 use crate::security::{SecurityFinding, Severity};
+use colored::*;
 
 pub fn print_report(report: &ImageReport, warnings_only: bool) {
     let divider = "─".repeat(62);
 
     // ── Header ────────────────────────────────────────────────────────────────
     println!("{}", divider.bright_black());
-    println!(
-        " {} {}",
-        "FILE:".bold(),
-        report.file_name.white().bold()
-    );
+    println!(" {} {}", "FILE:".bold(), report.file_name.white().bold());
     println!(
         " {} {}  {}  {}",
         "PATH:".dimmed(),
@@ -55,7 +51,13 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
 
         // ── Image Info ────────────────────────────────────────────────────────
         section_header("Image Properties");
-        kv("Dimensions", &format!("{}×{} px", report.image_info.width, report.image_info.height));
+        kv(
+            "Dimensions",
+            &format!(
+                "{}×{} px",
+                report.image_info.width, report.image_info.height
+            ),
+        );
         kv("Color Mode", &report.image_info.color_mode);
         kv_opt("Orientation", report.image_info.orientation.as_deref());
         kv_opt("Color Space", report.image_info.color_space.as_deref());
@@ -76,7 +78,10 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
             kv_opt("F-Number", report.camera_info.f_number.as_deref());
             kv_opt("ISO", report.camera_info.iso.as_deref());
             kv_opt("Focal Length", report.camera_info.focal_length.as_deref());
-            kv_opt("Focal Length (35mm)", report.camera_info.focal_length_35mm.as_deref());
+            kv_opt(
+                "Focal Length (35mm)",
+                report.camera_info.focal_length_35mm.as_deref(),
+            );
             kv_opt("Flash", report.camera_info.flash.as_deref());
             kv_opt("White Balance", report.camera_info.white_balance.as_deref());
             println!();
@@ -85,8 +90,14 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
         // ── GPS ───────────────────────────────────────────────────────────────
         if let Some(ref gps) = report.gps_info {
             section_header("GPS Location");
-            kv("Latitude", &format!("{:.6}  ({})", gps.latitude, gps.latitude_dms));
-            kv("Longitude", &format!("{:.6}  ({})", gps.longitude, gps.longitude_dms));
+            kv(
+                "Latitude",
+                &format!("{:.6}  ({})", gps.latitude, gps.latitude_dms),
+            );
+            kv(
+                "Longitude",
+                &format!("{:.6}  ({})", gps.longitude, gps.longitude_dms),
+            );
             if let Some(alt) = gps.altitude {
                 kv("Altitude", &format!("{:.1} m", alt));
             }
@@ -98,7 +109,9 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
         }
 
         // ── Timestamps ────────────────────────────────────────────────────────
-        if report.timestamps.datetime_original.is_some() || report.timestamps.datetime_modified.is_some() {
+        if report.timestamps.datetime_original.is_some()
+            || report.timestamps.datetime_modified.is_some()
+        {
             section_header("Timestamps");
             kv_opt("Original", report.timestamps.datetime_original.as_deref());
             kv_opt("Digitized", report.timestamps.datetime_digitized.as_deref());
@@ -110,16 +123,47 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
         let has_sw = report.software_info.software.is_some()
             || report.software_info.artist.is_some()
             || report.software_info.host_computer.is_some()
-            || report.software_info.user_comment.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
+            || report.software_info.xp_author.is_some()
+            || report.software_info.xp_comment.is_some()
+            || report.software_info.xp_title.is_some()
+            || report.software_info.xp_keywords.is_some()
+            || report
+                .software_info
+                .user_comment
+                .as_ref()
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
 
         if has_sw {
             section_header("Software & Authorship");
             kv_opt("Software", report.software_info.software.as_deref());
             kv_opt("Artist", report.software_info.artist.as_deref());
             kv_opt("Copyright", report.software_info.copyright.as_deref());
-            kv_opt("Host Computer", report.software_info.host_computer.as_deref());
+            kv_opt(
+                "Host Computer",
+                report.software_info.host_computer.as_deref(),
+            );
             kv_opt("User Comment", report.software_info.user_comment.as_deref());
-            kv_opt("Description", report.software_info.image_description.as_deref());
+            kv_opt(
+                "Description",
+                report.software_info.image_description.as_deref(),
+            );
+            kv_opt("XP Author", report.software_info.xp_author.as_deref());
+            kv_opt("XP Title", report.software_info.xp_title.as_deref());
+            kv_opt("XP Comment", report.software_info.xp_comment.as_deref());
+            kv_opt("XP Keywords", report.software_info.xp_keywords.as_deref());
+            println!();
+        }
+
+        // ── AI pixel detection (only when --ai ran) ──────────────────────────
+        if let Some(ref ai) = report.ai_detection {
+            section_header("AI Detection");
+            kv("Label", &ai.label);
+            kv(
+                "AI Probability",
+                &format!("{:.1}%", ai.probability_ai * 100.0),
+            );
+            kv("Threshold", &format!("{:.0}%", ai.threshold * 100.0));
             println!();
         }
     }
@@ -172,7 +216,11 @@ fn section_header(title: &str) {
 }
 
 fn kv(key: &str, value: &str) {
-    println!("    {:25} {}", format!("{}:", key).bright_black(), value.white());
+    println!(
+        "    {:25} {}",
+        format!("{}:", key).bright_black(),
+        value.white()
+    );
 }
 
 fn kv_opt(key: &str, value: Option<&str>) {

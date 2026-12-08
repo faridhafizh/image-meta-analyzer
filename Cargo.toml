@@ -39,8 +39,18 @@ chrono = { version = "0.4", features = ["serde"] }
 # Human-readable file sizes
 humansize = "2"
 
+# Parallel batch processing
+rayon = "1"
+
+# Optional local AI inference (pure-Rust ONNX, CPU only)
+tract-onnx = { version = "0.23", optional = true }
+
 # GPS coordinate formatting (DMS)
 # (implemented manually, no extra dep needed)
+
+[features]
+default = []
+ai = ["tract-onnx"]
 
 [profile.release]
 opt-level = 3

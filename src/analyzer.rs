@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use chrono::Utc;
 use exif::{In, Reader, Tag, Value};
-use image::GenericImageView;
+use image::ImageDecoder;
 use serde::{Deserialize, Serialize};
 
+use crate::ai::{AiDetection, AiEngine};
 use crate::hash;
-use crate::security::{self, SecurityFinding}; // Remove Severity if not needed in this file
+use crate::security::{self, SecurityFinding};
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Data structures
@@ -28,6 +29,11 @@ pub struct ImageReport {
     pub timestamps: TimestampInfo,
     pub software_info: SoftwareInfo,
     pub raw_exif: HashMap<String, String>,
+
+    /// Present only when `--ai` inference ran for this file. Skipped in
+    /// serialization when absent so default JSON output is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_detection: Option<AiDetection>,
 
     pub security_findings: Vec<SecurityFinding>,
     pub findings_summary: FindingsSummary,
@@ -130,18 +136,32 @@ pub struct SoftwareInfo {
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Main analysis entry point
+//
+// Single file open throughout: header sniff -> streaming hash -> header-only
+// dimensions -> single-pass EXIF -> PNG text chunks -> optional AI decode.
+// The reader is re-seeked between passes; the file is never loaded whole
+// into memory (except when `--ai` explicitly decodes pixels).
 // ──────────────────────────────────────────────────────────────────────────────
 
-pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn std::error::Error>> {
-    // ── File-level info ──────────────────────────────────────────────────────
-    let metadata = std::fs::metadata(path)?;
-    let file_bytes = std::fs::read(path)?;
-    let size_bytes = metadata.len();
+pub fn analyze_image(
+    path: &Path,
+    verbose: bool,
+    ai_engine: Option<&AiEngine>,
+    ai_threshold: f64,
+) -> Result<ImageReport, Box<dyn std::error::Error>> {
+    let mut file = File::open(path)?;
+    let size_bytes = file.metadata()?.len();
 
-    let (sha256, md5) = hash::compute_hashes(&file_bytes);
-    let format = detect_format(&file_bytes);
+    // ── Format sniff from magic bytes (first 16 bytes only) ──────────────────
+    let mut header = [0u8; 16];
+    let header_len = file.read(&mut header)?;
+    let format = detect_format(&header[..header_len]);
     let mime_type = format_to_mime(&format);
     let size_human = humansize::format_size(size_bytes, humansize::DECIMAL);
+
+    // ── Streaming hashes ─────────────────────────────────────────────────────
+    file.seek(SeekFrom::Start(0))?;
+    let (sha256, md5) = hash::compute_hashes(&mut file)?;
 
     let file_info = FileInfo {
         size_bytes,
@@ -152,102 +172,154 @@ pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn 
         mime_type,
     };
 
-    // ── Pixel dimensions via `image` crate ──────────────────────────────────
+    // ── Pixel dimensions + color mode from headers only (no full decode) ─────
     let mut image_info = ImageInfo::default();
-    if let Ok(img) = image::open(path) {
-        let (w, h) = img.dimensions();
-        image_info.width = w;
-        image_info.height = h;
-        image_info.color_mode = format!("{:?}", img.color());
+    file.seek(SeekFrom::Start(0))?;
+    if let Ok(reader) = image::ImageReader::new(BufReader::new(&file)).with_guessed_format() {
+        if let Ok(decoder) = reader.into_decoder() {
+            let (w, h) = decoder.dimensions();
+            image_info.width = w;
+            image_info.height = h;
+            image_info.color_mode = format!("{:?}", decoder.color_type());
+        }
     }
 
-    // ── EXIF parsing ─────────────────────────────────────────────────────────
-    let file = File::open(path)?;
-    let mut bufreader = BufReader::new(&file);
-    let exif_reader = Reader::new();
-
+    // ── EXIF parsing (single pass) ───────────────────────────────────────────
     let mut camera_info = CameraInfo::default();
     let mut gps_info_opt: Option<GpsInfo> = None;
     let mut timestamps = TimestampInfo::default();
     let mut software_info = SoftwareInfo::default();
     let mut raw_exif: HashMap<String, String> = HashMap::new();
-    if let Ok(exif) = exif_reader.read_from_container(&mut bufreader) {
-        for field in exif.fields() {
-            let tag_name = format!("{}", field.tag);
-            let value_str = field.display_value().with_unit(&exif).to_string();
-
-            if verbose {
-                raw_exif.insert(
-                    format!("{} (IFD:{:?})", tag_name, field.ifd_num),
-                    value_str.clone(),
-                );
-            }
-
-            // populate structured fields
-            match field.tag {
-                // ── Image info ───────────────────────────────────────────────
-                Tag::Orientation => image_info.orientation = Some(decode_orientation(&field.value)),
-                Tag::XResolution => image_info.x_resolution = Some(value_str.clone()),
-                Tag::YResolution => image_info.y_resolution = Some(value_str.clone()),
-                Tag::ResolutionUnit => image_info.resolution_unit = Some(value_str.clone()),
-                Tag::ColorSpace => image_info.color_space = Some(value_str.clone()),
-
-                // ── Camera ───────────────────────────────────────────────────
-                Tag::Make => camera_info.make = Some(value_str.clone()),
-                Tag::Model => camera_info.model = Some(value_str.clone()),
-                Tag::LensMake => camera_info.lens_make = Some(value_str.clone()),
-                Tag::LensModel => camera_info.lens_model = Some(value_str.clone()),
-                Tag::BodySerialNumber => camera_info.serial_number = Some(value_str.clone()),
-                Tag::ExposureTime => camera_info.exposure_time = Some(value_str.clone()),
-                Tag::FNumber => camera_info.f_number = Some(value_str.clone()),
-                Tag::PhotographicSensitivity => camera_info.iso = Some(value_str.clone()),
-                Tag::FocalLength => camera_info.focal_length = Some(value_str.clone()),
-                Tag::FocalLengthIn35mmFilm => camera_info.focal_length_35mm = Some(value_str.clone()),
-                Tag::Flash => camera_info.flash = Some(value_str.clone()),
-                Tag::WhiteBalance => camera_info.white_balance = Some(value_str.clone()),
-                Tag::MeteringMode => camera_info.metering_mode = Some(value_str.clone()),
-                Tag::ExposureProgram => camera_info.exposure_program = Some(value_str.clone()),
-                Tag::ExposureBiasValue => camera_info.exposure_bias = Some(value_str.clone()),
-
-                // ── Timestamps ───────────────────────────────────────────────
-                Tag::DateTimeOriginal => timestamps.datetime_original = Some(value_str.clone()),
-                Tag::DateTimeDigitized => timestamps.datetime_digitized = Some(value_str.clone()),
-                Tag::DateTime => timestamps.datetime_modified = Some(value_str.clone()),
-                Tag::SubSecTime => timestamps.subsec_time = Some(value_str.clone()),
-
-                // ── Software / Authoring ─────────────────────────────────────
-                Tag::Software => software_info.software = Some(value_str.clone()),
-                Tag::Artist => software_info.artist = Some(value_str.clone()),
-                Tag::Copyright => software_info.copyright = Some(value_str.clone()),
-                Tag::ImageDescription => software_info.image_description = Some(value_str.clone()),
-                Tag::UserComment => software_info.user_comment = Some(clean_user_comment(&field.value)),
-                t if t.number() == 0x010d => software_info.document_name = Some(value_str.clone()),
-                t if t.number() == 0x013c => software_info.host_computer = Some(value_str.clone()),
-
-                // ── GPS ──────────────────────────────────────────────────────
-                Tag::GPSLatitude | Tag::GPSLongitude | Tag::GPSAltitude
-                | Tag::GPSLatitudeRef | Tag::GPSLongitudeRef | Tag::GPSAltitudeRef
-                | Tag::GPSTimeStamp | Tag::GPSDateStamp
-                | Tag::GPSSpeed | Tag::GPSTrack => {
-                    // Handled in a second pass below for clarity
-                }
-
-                _ => {}
-            }
-        }
-
-        // ── GPS second pass (needs multiple tags together) ────────────────────
-        gps_info_opt = extract_gps(&exif);
-
-        // ── Always collect raw EXIF for non-verbose JSON export ──────────────
-        if !verbose {
+    file.seek(SeekFrom::Start(0))?;
+    {
+        let mut bufreader = BufReader::new(&file);
+        let exif_reader = Reader::new();
+        if let Ok(exif) = exif_reader.read_from_container(&mut bufreader) {
             for field in exif.fields() {
                 let tag_name = format!("{}", field.tag);
                 let value_str = field.display_value().with_unit(&exif).to_string();
-                raw_exif.insert(tag_name, value_str);
+
+                // Preserve the historical raw_exif key shapes exactly:
+                // verbose keys carry the IFD, non-verbose keys are plain.
+                let raw_key = if verbose {
+                    format!("{} (IFD:{:?})", tag_name, field.ifd_num)
+                } else {
+                    tag_name
+                };
+                raw_exif.insert(raw_key, value_str.clone());
+
+                match field.tag {
+                    // ── Image info ───────────────────────────────────────────
+                    Tag::Orientation => {
+                        image_info.orientation = Some(decode_orientation(&field.value))
+                    }
+                    Tag::XResolution => image_info.x_resolution = Some(value_str.clone()),
+                    Tag::YResolution => image_info.y_resolution = Some(value_str.clone()),
+                    Tag::ResolutionUnit => image_info.resolution_unit = Some(value_str.clone()),
+                    Tag::ColorSpace => image_info.color_space = Some(value_str.clone()),
+
+                    // ── Camera ───────────────────────────────────────────────
+                    Tag::Make => camera_info.make = Some(value_str.clone()),
+                    Tag::Model => camera_info.model = Some(value_str.clone()),
+                    Tag::LensMake => camera_info.lens_make = Some(value_str.clone()),
+                    Tag::LensModel => camera_info.lens_model = Some(value_str.clone()),
+                    // BodySerialNumber (0xA431) is the camera body serial;
+                    // it was previously stored in `serial_number`, leaving
+                    // `body_serial` permanently empty.
+                    Tag::BodySerialNumber => camera_info.body_serial = Some(value_str.clone()),
+                    Tag::ExposureTime => camera_info.exposure_time = Some(value_str.clone()),
+                    Tag::FNumber => camera_info.f_number = Some(value_str.clone()),
+                    Tag::PhotographicSensitivity => camera_info.iso = Some(value_str.clone()),
+                    Tag::FocalLength => camera_info.focal_length = Some(value_str.clone()),
+                    Tag::FocalLengthIn35mmFilm => {
+                        camera_info.focal_length_35mm = Some(value_str.clone())
+                    }
+                    Tag::Flash => camera_info.flash = Some(value_str.clone()),
+                    Tag::WhiteBalance => camera_info.white_balance = Some(value_str.clone()),
+                    Tag::MeteringMode => camera_info.metering_mode = Some(value_str.clone()),
+                    Tag::ExposureProgram => camera_info.exposure_program = Some(value_str.clone()),
+                    Tag::ExposureBiasValue => camera_info.exposure_bias = Some(value_str.clone()),
+
+                    // ── Timestamps ───────────────────────────────────────────
+                    Tag::DateTimeOriginal => timestamps.datetime_original = Some(value_str.clone()),
+                    Tag::DateTimeDigitized => {
+                        timestamps.datetime_digitized = Some(value_str.clone())
+                    }
+                    Tag::DateTime => timestamps.datetime_modified = Some(value_str.clone()),
+                    Tag::SubSecTime => timestamps.subsec_time = Some(value_str.clone()),
+                    Tag::OffsetTimeOriginal => timestamps.timezone_offset = Some(value_str.clone()),
+                    Tag::OffsetTime | Tag::OffsetTimeDigitized => {
+                        if timestamps.timezone_offset.is_none() {
+                            timestamps.timezone_offset = Some(value_str.clone())
+                        }
+                    }
+
+                    // ── Software / Authoring ─────────────────────────────────
+                    Tag::Software => software_info.software = Some(value_str.clone()),
+                    Tag::Artist => software_info.artist = Some(value_str.clone()),
+                    Tag::Copyright => software_info.copyright = Some(value_str.clone()),
+                    Tag::ImageDescription => {
+                        software_info.image_description = Some(value_str.clone())
+                    }
+                    Tag::UserComment => {
+                        software_info.user_comment = Some(clean_user_comment(&field.value))
+                    }
+                    // Windows XP tags are not in kamadak-exif's Tag enum;
+                    // match by number and decode their UTF-16LE payloads.
+                    t if t.number() == 0x9c9e => {
+                        software_info.xp_comment = decode_utf16le_value(&field.value)
+                    }
+                    t if t.number() == 0x9c9f => {
+                        software_info.xp_title = decode_utf16le_value(&field.value)
+                    }
+                    t if t.number() == 0x9ca0 => {
+                        software_info.xp_author = decode_utf16le_value(&field.value)
+                    }
+                    t if t.number() == 0x9ca1 => {
+                        software_info.xp_keywords = decode_utf16le_value(&field.value)
+                    }
+                    t if t.number() == 0x010d => {
+                        software_info.document_name = Some(value_str.clone())
+                    }
+                    t if t.number() == 0x013c => {
+                        software_info.host_computer = Some(value_str.clone())
+                    }
+
+                    // ── GPS ──────────────────────────────────────────────────
+                    Tag::GPSLatitude
+                    | Tag::GPSLongitude
+                    | Tag::GPSAltitude
+                    | Tag::GPSLatitudeRef
+                    | Tag::GPSLongitudeRef
+                    | Tag::GPSAltitudeRef
+                    | Tag::GPSTimeStamp
+                    | Tag::GPSDateStamp
+                    | Tag::GPSSpeed
+                    | Tag::GPSTrack => {
+                        // Handled in a second pass below for clarity
+                    }
+
+                    _ => {}
+                }
             }
+
+            gps_info_opt = extract_gps(&exif);
         }
     }
+
+    // ── PNG textual chunks (tEXt / uncompressed iTXt) ────────────────────────
+    // Generation tools stash prompts/parameters here; EXIF parsing alone
+    // misses them entirely. Exposed via raw_exif so the security checks
+    // (which scan keys and values) see them.
+    if format == "PNG" {
+        file.seek(SeekFrom::Start(0))?;
+        for (keyword, text) in collect_png_text(&mut file) {
+            raw_exif.insert(format!("PngText:{keyword}"), text);
+        }
+    }
+
+    // ── Optional local AI pixel classification ───────────────────────────────
+    let ai_detection = run_ai_classification(&file, ai_engine, ai_threshold);
 
     // ── Security analysis ────────────────────────────────────────────────────
     let security_findings = security::analyze(
@@ -257,6 +329,7 @@ pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn 
         &timestamps,
         &software_info,
         &raw_exif,
+        ai_detection.as_ref(),
     );
 
     let risk_score = security_findings.iter().map(|f| f.severity.score()).sum();
@@ -265,7 +338,9 @@ pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn 
     let mut by_severity: HashMap<String, u32> = HashMap::new();
     let mut by_category: HashMap<String, u32> = HashMap::new();
     for f in &security_findings {
-        *by_severity.entry(f.severity.label().to_string()).or_insert(0) += 1;
+        *by_severity
+            .entry(f.severity.label().to_string())
+            .or_insert(0) += 1;
         *by_category.entry(f.category.to_string()).or_insert(0) += 1;
     }
     let findings_summary = FindingsSummary {
@@ -276,7 +351,11 @@ pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn 
 
     Ok(ImageReport {
         file_path: path.display().to_string(),
-        file_name: path.file_name().unwrap_or_default().to_string_lossy().to_string(),
+        file_name: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string(),
         analysis_timestamp: Utc::now().to_rfc3339(),
         file_info,
         image_info,
@@ -285,6 +364,7 @@ pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn 
         timestamps,
         software_info,
         raw_exif,
+        ai_detection,
         security_findings,
         findings_summary,
         risk_level,
@@ -292,39 +372,99 @@ pub fn analyze_image(path: &Path, verbose: bool) -> Result<ImageReport, Box<dyn 
     })
 }
 
+/// Decodes pixels and classifies, but only when an engine was supplied.
+/// A per-file decode/inference failure warns on stderr and yields `None`;
+/// model-level problems already failed fast at startup in `main`.
+#[allow(unused_variables)]
+fn run_ai_classification(
+    file: &File,
+    ai_engine: Option<&AiEngine>,
+    ai_threshold: f64,
+) -> Option<AiDetection> {
+    #[cfg(not(feature = "ai"))]
+    {
+        let _ = (file, ai_engine, ai_threshold);
+        None
+    }
+    #[cfg(feature = "ai")]
+    {
+        let engine = ai_engine?;
+        let mut file = file;
+        file.seek(SeekFrom::Start(0)).ok()?;
+        let reader = image::ImageReader::new(BufReader::new(&mut file))
+            .with_guessed_format()
+            .ok()?;
+        let img = match reader.decode() {
+            Ok(img) => img,
+            Err(e) => {
+                eprintln!("WARNING: AI classification skipped (cannot decode image): {e}");
+                return None;
+            }
+        };
+        match engine.classify(&img, ai_threshold) {
+            Ok(detection) => Some(detection),
+            Err(e) => {
+                eprintln!("WARNING: AI classification skipped: {e}");
+                None
+            }
+        }
+    }
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // GPS helpers
 // ──────────────────────────────────────────────────────────────────────────────
 
 fn extract_gps(exif: &exif::Exif) -> Option<GpsInfo> {
-    let (lat, lat_denominator) = rational_to_degrees(exif.get_field(Tag::GPSLatitude, In::PRIMARY)?)?;
+    let (lat, lat_denominator) =
+        rational_to_degrees(exif.get_field(Tag::GPSLatitude, In::PRIMARY)?)?;
     let lat_ref = exif
         .get_field(Tag::GPSLatitudeRef, In::PRIMARY)
         .and_then(|f| ascii_value(&f.value));
-    let (lon, lon_denominator) = rational_to_degrees(exif.get_field(Tag::GPSLongitude, In::PRIMARY)?)?;
+    let (lon, lon_denominator) =
+        rational_to_degrees(exif.get_field(Tag::GPSLongitude, In::PRIMARY)?)?;
     let lon_ref = exif
         .get_field(Tag::GPSLongitudeRef, In::PRIMARY)
         .and_then(|f| ascii_value(&f.value));
 
-    let lat_signed = if lat_ref.as_deref() == Some("S") { -lat } else { lat };
-    let lon_signed = if lon_ref.as_deref() == Some("W") { -lon } else { lon };
+    let lat_signed = if lat_ref.as_deref() == Some("S") {
+        -lat
+    } else {
+        lat
+    };
+    let lon_signed = if lon_ref.as_deref() == Some("W") {
+        -lon
+    } else {
+        lon
+    };
 
-    let altitude = exif.get_field(Tag::GPSAltitude, In::PRIMARY).and_then(|f| {
+    let altitude_raw = exif.get_field(Tag::GPSAltitude, In::PRIMARY).and_then(|f| {
         if let Value::Rational(ref rationals) = f.value {
             rationals.first().map(|r| r.to_f64())
         } else {
             None
         }
     });
+    // GPSAltitudeRef: 0 = above sea level, 1 = below sea level.
+    let below_sea_level = exif
+        .get_field(Tag::GPSAltitudeRef, In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .map(|v| v == 1)
+        .unwrap_or(false);
+    let altitude = altitude_raw.map(|a| signed_altitude(a, below_sea_level));
 
-    let gps_timestamp = exif.get_field(Tag::GPSTimeStamp, In::PRIMARY)
+    let gps_timestamp = exif
+        .get_field(Tag::GPSTimeStamp, In::PRIMARY)
         .map(|f| f.display_value().to_string());
-    let gps_datestamp = exif.get_field(Tag::GPSDateStamp, In::PRIMARY)
+    let gps_datestamp = exif
+        .get_field(Tag::GPSDateStamp, In::PRIMARY)
         .map(|f| f.display_value().to_string());
 
-    let speed = exif.get_field(Tag::GPSSpeed, In::PRIMARY)
+    let speed = exif
+        .get_field(Tag::GPSSpeed, In::PRIMARY)
         .map(|f| f.display_value().to_string());
-    let direction = exif.get_field(Tag::GPSTrack, In::PRIMARY)
+    let direction = exif
+        .get_field(Tag::GPSTrack, In::PRIMARY)
         .map(|f| f.display_value().to_string());
 
     Some(GpsInfo {
@@ -344,6 +484,14 @@ fn extract_gps(exif: &exif::Exif) -> Option<GpsInfo> {
             lat_signed, lon_signed
         ),
     })
+}
+
+fn signed_altitude(altitude: f64, below_sea_level: bool) -> f64 {
+    if below_sea_level {
+        -altitude.abs()
+    } else {
+        altitude
+    }
 }
 
 /// Returns decimal degrees plus the denominator of the seconds component.
@@ -376,11 +524,114 @@ fn decimal_to_dms(decimal: f64, is_lat: bool) -> String {
     let min = ((abs - deg as f64) * 60.0) as u32;
     let sec = (abs - deg as f64 - min as f64 / 60.0) * 3600.0;
     let dir = if is_lat {
-        if decimal >= 0.0 { "N" } else { "S" }
+        if decimal >= 0.0 {
+            "N"
+        } else {
+            "S"
+        }
     } else {
-        if decimal >= 0.0 { "E" } else { "W" }
+        if decimal >= 0.0 {
+            "E"
+        } else {
+            "W"
+        }
     };
     format!("{}°{}'{:.2}\"{}", deg, min, sec, dir)
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// PNG text helpers
+// ──────────────────────────────────────────────────────────────────────────────
+
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+const MAX_TEXT_CHUNK: u32 = 1_000_000;
+
+/// Extracts (keyword, text) from tEXt and uncompressed iTXt chunks.
+/// Compressed iTXt/zTXt chunks are skipped (no decompression dependency);
+/// CRCs are not verified — this is best-effort metadata scanning.
+fn collect_png_text<R: Read + Seek>(reader: &mut R) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut sig = [0u8; 8];
+    if reader.read_exact(&mut sig).is_err() || sig != PNG_SIGNATURE {
+        return found;
+    }
+    loop {
+        let mut header = [0u8; 8];
+        if reader.read_exact(&mut header).is_err() {
+            break;
+        }
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap());
+        let chunk_type = &header[4..8];
+        if len > 64 * 1024 * 1024 {
+            break; // implausible chunk size: stop scanning this file
+        }
+        match chunk_type {
+            b"tEXt" if len <= MAX_TEXT_CHUNK => {
+                let mut data = vec![0u8; len as usize];
+                if reader.read_exact(&mut data).is_err() {
+                    break;
+                }
+                if let Some((k, v)) = split_keyword(&data) {
+                    found.push((k, v));
+                }
+                if reader.seek(SeekFrom::Current(4)).is_err() {
+                    break;
+                }
+            }
+            b"iTXt" if len <= MAX_TEXT_CHUNK => {
+                let mut data = vec![0u8; len as usize];
+                if reader.read_exact(&mut data).is_err() {
+                    break;
+                }
+                if let Some((k, v)) = parse_itxt(&data) {
+                    found.push((k, v));
+                }
+                if reader.seek(SeekFrom::Current(4)).is_err() {
+                    break;
+                }
+            }
+            b"IEND" => break,
+            _ => {
+                if reader.seek(SeekFrom::Current(len as i64 + 4)).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    found
+}
+
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| b as char).collect()
+}
+
+fn split_keyword(data: &[u8]) -> Option<(String, String)> {
+    let pos = data.iter().position(|&b| b == 0)?;
+    Some((
+        latin1(&data[..pos]),
+        latin1(&data[pos + 1..]).trim_end_matches('\0').to_string(),
+    ))
+}
+
+fn parse_itxt(data: &[u8]) -> Option<(String, String)> {
+    // keyword\0 compression_flag(1) compression_method(1) lang\0 translated\0 text
+    let pos = data.iter().position(|&b| b == 0)?;
+    let keyword = latin1(&data[..pos]);
+    let rest = data.get(pos + 1..)?;
+    if rest.len() < 2 || rest[0] != 0 {
+        return None; // compressed iTXt is not supported
+    }
+    let rest = &rest[2..];
+    let lang_end = rest.iter().position(|&b| b == 0)?;
+    let rest = rest.get(lang_end + 1..)?;
+    let translated_end = rest.iter().position(|&b| b == 0)?;
+    let text = rest.get(translated_end + 1..)?;
+    Some((
+        keyword,
+        String::from_utf8_lossy(text)
+            .trim_end_matches('\0')
+            .to_string(),
+    ))
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -460,6 +711,27 @@ fn clean_user_comment(val: &Value) -> String {
     String::new()
 }
 
+/// Decodes a Windows XP EXIF string (UTF-16LE, NUL-terminated BYTE data).
+fn decode_utf16le_value(val: &Value) -> Option<String> {
+    let bytes: Vec<u8> = match val {
+        Value::Byte(b) => b.clone(),
+        Value::Undefined(b, _) => b.clone(),
+        Value::Ascii(v) => v.first().cloned().unwrap_or_default(),
+        _ => return None,
+    };
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes(pair.try_into().unwrap()))
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    let text = text.trim_start_matches('\u{feff}').trim_end_matches('\0');
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
 fn severity_label(score: u32) -> String {
     match score {
         0 => "CLEAN".into(),
@@ -467,5 +739,284 @@ fn severity_label(score: u32) -> String {
         6..=15 => "MEDIUM".into(),
         16..=30 => "HIGH".into(),
         _ => "CRITICAL".into(),
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Tests (synthetic fixtures; no sample images committed)
+// ──────────────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("ima_test_{}_{}", std::process::id(), name));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    // Minimal little-endian TIFF/JPEG fixture builder. Types: 1=BYTE, 2=ASCII,
+    // 4=LONG, 5=RATIONAL. Entries are (tag, type, count, raw data bytes).
+    fn build_exif_jpeg() -> Vec<u8> {
+        fn entry_bytes(value: &[u8], count: u32, typ: u16) -> Vec<u8> {
+            let _ = (count, typ);
+            value.to_vec()
+        }
+        let ascii = |s: &str| entry_bytes(s.as_bytes(), s.len() as u32, 2);
+        let rational = |pairs: &[(u32, u32)]| -> Vec<u8> {
+            pairs
+                .iter()
+                .flat_map(|(n, d)| n.to_le_bytes().into_iter().chain(d.to_le_bytes()))
+                .collect()
+        };
+        let utf16le = |s: &str| -> Vec<u8> {
+            let mut s = s.to_string();
+            s.push('\0');
+            s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+        };
+
+        // IFD0 entries (GPS/ExifIFD pointer values patched later).
+        let ifd0: Vec<(u16, u16, u32, Vec<u8>)> = vec![
+            (0x010f, 2, 8, ascii("TestCam\0")),
+            (0x0110, 2, 5, ascii("TC-1\0")),
+            (0x9c9e, 1, 18, utf16le("hello xp")),
+            (0x8825, 4, 1, vec![0u8; 4]), // GPS IFD pointer, patched below
+            (0x8769, 4, 1, vec![0u8; 4]), // Exif IFD pointer, patched below
+        ];
+        // BodySerialNumber belongs to the EXIF sub-IFD on real cameras.
+        let exif_ifd: Vec<(u16, u16, u32, Vec<u8>)> = vec![(0xa431, 2, 8, ascii("BODY123\0"))];
+        let gps_ifd: Vec<(u16, u16, u32, Vec<u8>)> = vec![
+            (0x0001, 2, 2, ascii("N\0")),
+            (0x0002, 5, 3, rational(&[(48, 1), (51, 1), (3100, 100)])),
+            (0x0003, 2, 2, ascii("W\0")),
+            (0x0004, 5, 3, rational(&[(2, 1), (17, 1), (3960, 100)])),
+            (0x0005, 1, 1, vec![1]),
+            (0x0006, 5, 1, rational(&[(50, 1)])),
+        ];
+
+        let header_len = 8usize;
+        let ifd0_len = 2 + ifd0.len() * 12 + 4;
+        let exif_offset = (header_len + ifd0_len) as u32;
+        let exif_len = 2 + exif_ifd.len() * 12 + 4;
+        let gps_offset = exif_offset + exif_len as u32;
+        let gps_len = 2 + gps_ifd.len() * 12 + 4;
+        let data_start = gps_offset as usize + gps_len;
+
+        fn write_ifd(
+            out: &mut Vec<u8>,
+            entries: &[(u16, u16, u32, Vec<u8>)],
+            ifd_offset: u32,
+            data_offset: &mut u32,
+            data_pool: &mut Vec<u8>,
+            patch: Option<(usize, u32)>,
+        ) {
+            assert_eq!(out.len() as u32, ifd_offset);
+            out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            for (tag, typ, count, value) in entries {
+                out.extend_from_slice(&tag.to_le_bytes());
+                out.extend_from_slice(&typ.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+                if value.len() <= 4 {
+                    let mut padded = value.clone();
+                    padded.resize(4, 0);
+                    out.extend_from_slice(&padded);
+                } else {
+                    out.extend_from_slice(&data_offset.to_le_bytes());
+                    *data_offset += value.len() as u32;
+                    data_pool.extend_from_slice(value);
+                }
+            }
+            out.extend_from_slice(&0u32.to_le_bytes()); // next IFD
+            let _ = patch;
+        }
+
+        let mut tiff: Vec<u8> = Vec::new();
+        tiff.extend_from_slice(b"II");
+        tiff.extend_from_slice(&42u16.to_le_bytes());
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        let mut data_offset = data_start as u32;
+        let mut pool: Vec<u8> = Vec::new();
+        write_ifd(&mut tiff, &ifd0, 8, &mut data_offset, &mut pool, None);
+        // Patch GPS (entry idx 3) and Exif (idx 4) IFD pointers.
+        for (idx, target) in [(3usize, gps_offset), (4usize, exif_offset)] {
+            let pos = 8 + 2 + idx * 12 + 8;
+            tiff[pos..pos + 4].copy_from_slice(&target.to_le_bytes());
+        }
+        write_ifd(
+            &mut tiff,
+            &exif_ifd,
+            exif_offset,
+            &mut data_offset,
+            &mut pool,
+            None,
+        );
+        write_ifd(
+            &mut tiff,
+            &gps_ifd,
+            gps_offset,
+            &mut data_offset,
+            &mut pool,
+            None,
+        );
+        tiff.extend_from_slice(&pool);
+
+        // JPEG: SOI + APP1 Exif segment (no pixel data needed for EXIF tests).
+        let mut jpeg: Vec<u8> = vec![0xff, 0xd8, 0xff, 0xe1];
+        let app1_len = (tiff.len() + 2 + 6) as u16;
+        jpeg.extend_from_slice(&app1_len.to_be_bytes());
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&tiff);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        jpeg
+    }
+
+    #[test]
+    fn exif_fixture_maps_serial_xp_and_signed_altitude() {
+        let path = write_temp("fixture_exif.jpg", &build_exif_jpeg());
+        let report = analyze_image(&path, false, None, 0.5).unwrap();
+
+        // kamadak-exif renders ASCII display values quoted; that historical
+        // shape is preserved for JSON compatibility.
+        assert_eq!(report.camera_info.make.as_deref(), Some("\"TestCam\""));
+        assert_eq!(
+            report.camera_info.body_serial.as_deref(),
+            Some("\"BODY123\"")
+        );
+        assert_eq!(report.camera_info.serial_number, None);
+        assert_eq!(report.software_info.xp_comment.as_deref(), Some("hello xp"));
+
+        let gps = report.gps_info.expect("gps present");
+        assert!(
+            (gps.latitude - 48.858611).abs() < 1e-4,
+            "lat {}",
+            gps.latitude
+        );
+        assert!(gps.longitude < 0.0, "W longitude must be negative");
+        assert_eq!(
+            gps.altitude,
+            Some(-50.0),
+            "altitude ref 1 = below sea level"
+        );
+
+        // Body serial must surface as DEV-003 (was: wrong DEV-002/empty field).
+        assert!(report.security_findings.iter().any(|f| f.id == "DEV-003"));
+        // XP tag must surface as a personal-data finding.
+        assert!(report.security_findings.iter().any(|f| f.id == "PII-006"));
+    }
+
+    #[test]
+    fn signed_altitude_helper() {
+        assert_eq!(signed_altitude(50.0, true), -50.0);
+        assert_eq!(signed_altitude(50.0, false), 50.0);
+        assert_eq!(signed_altitude(-30.0, true), -30.0);
+    }
+
+    #[test]
+    fn utf16le_decode() {
+        let mut bytes: Vec<u8> = "héllo"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        bytes.extend_from_slice(&[0, 0]);
+        assert_eq!(
+            decode_utf16le_value(&Value::Byte(bytes)).as_deref(),
+            Some("héllo")
+        );
+        assert_eq!(decode_utf16le_value(&Value::Byte(vec![0, 0])), None);
+    }
+
+    fn crc32_png(bytes: &[u8]) -> u32 {
+        let mut crc: u32 = 0xffff_ffff;
+        for &b in bytes {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        crc ^ 0xffff_ffff
+    }
+
+    fn png_chunk(typ: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = Vec::new();
+        chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        chunk.extend_from_slice(typ);
+        chunk.extend_from_slice(data);
+        let mut crc_data = typ.to_vec();
+        crc_data.extend_from_slice(data);
+        chunk.extend_from_slice(&crc32_png(&crc_data).to_be_bytes());
+        chunk
+    }
+
+    #[test]
+    fn png_text_chunk_is_surfaced_and_scanned() {
+        // Encode a real 3x2 PNG with the image crate, then splice a tEXt
+        // chunk in before IEND (where generation tools put parameters).
+        let img = image::DynamicImage::new_rgb8(3, 2);
+        let mut png: Vec<u8> = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let iend_at = png.len() - 12; // length+type+CRC of the IEND chunk
+        let mut text_data = b"parameters\0a castle, Steps: 20, Sampler: Euler".to_vec();
+        text_data.push(0);
+        let chunk = png_chunk(b"tEXt", &text_data);
+        png.splice(iend_at..iend_at, chunk);
+
+        let path = write_temp("fixture_text.png", &png);
+        let report = analyze_image(&path, false, None, 0.5).unwrap();
+
+        assert_eq!(report.image_info.width, 3);
+        assert_eq!(report.image_info.height, 2);
+        let params = report
+            .raw_exif
+            .get("PngText:parameters")
+            .expect("png text surfaced");
+        assert!(params.contains("Steps: 20"));
+        assert!(report.security_findings.iter().any(|f| f.id == "AI-002"));
+    }
+
+    #[test]
+    fn png_itxt_uncompressed_parsed_compressed_skipped() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Comment\0");
+        data.push(0); // compression flag: none
+        data.push(0); // compression method
+        data.extend_from_slice(b"\0"); // language
+        data.extend_from_slice(b"\0"); // translated keyword
+        data.extend_from_slice("héllo itxt".as_bytes());
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.extend_from_slice(&png_chunk(b"iTXt", &data));
+        png.extend_from_slice(&png_chunk(b"IEND", &[]));
+
+        let mut reader = Cursor::new(png);
+        let found = collect_png_text(&mut reader);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "Comment");
+        assert_eq!(found[0].1, "héllo itxt");
+
+        let mut compressed = data.clone();
+        compressed[9] = 1; // "Comment\0" is 8 bytes; flag at offset 8
+        compressed[8] = 1;
+        let mut png2 = PNG_SIGNATURE.to_vec();
+        png2.extend_from_slice(&png_chunk(b"iTXt", &compressed));
+        png2.extend_from_slice(&png_chunk(b"IEND", &[]));
+        let mut reader = Cursor::new(png2);
+        assert!(collect_png_text(&mut reader).is_empty());
+    }
+
+    #[test]
+    fn format_detection_spot_checks() {
+        assert_eq!(detect_format(b"\xff\xd8\xff\xe0"), "JPEG");
+        assert_eq!(detect_format(&PNG_SIGNATURE), "PNG");
+        let mut heic = vec![0u8; 4];
+        heic.extend_from_slice(b"ftyp");
+        heic.extend_from_slice(b"heic");
+        assert_eq!(detect_format(&heic), "HEIC");
+        assert_eq!(detect_format(b""), "Unknown");
     }
 }

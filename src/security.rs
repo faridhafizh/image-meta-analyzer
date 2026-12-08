@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::ai::AiDetection;
 use crate::analyzer::{CameraInfo, FileInfo, GpsInfo, SoftwareInfo, TimestampInfo};
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -89,6 +90,7 @@ pub fn analyze(
     timestamps: &TimestampInfo,
     software: &SoftwareInfo,
     raw_exif: &HashMap<String, String>,
+    ai_detection: Option<&AiDetection>,
 ) -> Vec<SecurityFinding> {
     let mut findings: Vec<SecurityFinding> = Vec::new();
 
@@ -100,6 +102,7 @@ pub fn analyze(
     check_format_anomaly(&mut findings, file_info);
     check_suspicious_fields(&mut findings, raw_exif);
     check_ai_metadata(&mut findings, software, raw_exif);
+    check_ai_pixel_detection(&mut findings, ai_detection);
 
     // Sort by severity (highest first)
     findings.sort_by_key(|a| std::cmp::Reverse(a.severity.score()));
@@ -134,7 +137,11 @@ fn check_gps(findings: &mut Vec<SecurityFinding>, gps: &Option<GpsInfo>) {
                 category: Category::Location,
                 title: "GPS Altitude Recorded".into(),
                 description: "Altitude metadata reveals the elevation at capture time, which can narrow down indoor/floor location.".into(),
-                detail: Some(format!("{:.1} m above sea level", alt)),
+                detail: Some(if alt < 0.0 {
+                    format!("{:.1} m below sea level", alt.abs())
+                } else {
+                    format!("{:.1} m above sea level", alt)
+                }),
                 recommendation: "Remove altitude tags together with latitude/longitude.".into(),
             });
         }
@@ -145,7 +152,8 @@ fn check_gps(findings: &mut Vec<SecurityFinding>, gps: &Option<GpsInfo>) {
                 severity: Severity::Low,
                 category: Category::Location,
                 title: "GPS Speed Recorded".into(),
-                description: "Movement speed at capture time may reveal transport mode or activity.".into(),
+                description:
+                    "Movement speed at capture time may reveal transport mode or activity.".into(),
                 detail: g.speed.clone(),
                 recommendation: "Remove GPSSpeed tag when stripping location data.".into(),
             });
@@ -231,7 +239,9 @@ fn check_device_identity(findings: &mut Vec<SecurityFinding>, camera: &CameraInf
             severity: Severity::High,
             category: Category::DeviceIdentification,
             title: "Camera Body Serial Number Present".into(),
-            description: "Body serial number uniquely identifies the camera body used to capture this image.".into(),
+            description:
+                "Body serial number uniquely identifies the camera body used to capture this image."
+                    .into(),
             detail: Some(format!("Body Serial: {}", serial)),
             recommendation: "Remove BodySerialNumber tag before sharing.".into(),
         });
@@ -243,7 +253,8 @@ fn check_device_identity(findings: &mut Vec<SecurityFinding>, camera: &CameraInf
             severity: Severity::Low,
             category: Category::DeviceIdentification,
             title: "Lens Information Exposed".into(),
-            description: "Lens make/model narrows down equipment profile of the photographer.".into(),
+            description: "Lens make/model narrows down equipment profile of the photographer."
+                .into(),
             detail: Some(format!(
                 "Lens Make: {}  Lens Model: {}",
                 camera.lens_make.as_deref().unwrap_or("N/A"),
@@ -276,7 +287,9 @@ fn check_personal_data(findings: &mut Vec<SecurityFinding>, software: &SoftwareI
                 severity: Severity::Medium,
                 category: Category::PersonalData,
                 title: "User Comment Field Contains Data".into(),
-                description: "Free-text user comment may contain sensitive or identifying information.".into(),
+                description:
+                    "Free-text user comment may contain sensitive or identifying information."
+                        .into(),
                 detail: Some(format!("Comment: {}", truncate(comment, 200))),
                 recommendation: "Review and clear the UserComment field.".into(),
             });
@@ -318,7 +331,9 @@ fn check_personal_data(findings: &mut Vec<SecurityFinding>, software: &SoftwareI
                 severity: Severity::Low,
                 category: Category::PersonalData,
                 title: "Image Description Contains Text".into(),
-                description: "A freeform image description is embedded; may reveal context or authorship.".into(),
+                description:
+                    "A freeform image description is embedded; may reveal context or authorship."
+                        .into(),
                 detail: Some(format!("Description: {}", truncate(desc, 200))),
                 recommendation: "Clear ImageDescription before sharing.".into(),
             });
@@ -331,9 +346,13 @@ fn check_personal_data(findings: &mut Vec<SecurityFinding>, software: &SoftwareI
             severity: Severity::Medium,
             category: Category::PersonalData,
             title: "Host Computer Name Recorded".into(),
-            description: "The hostname of the computer that processed this image is stored in the metadata.".into(),
+            description:
+                "The hostname of the computer that processed this image is stored in the metadata."
+                    .into(),
             detail: Some(format!("Hostname: {}", host)),
-            recommendation: "Remove the HostComputer tag. Hostnames can uniquely identify internal systems.".into(),
+            recommendation:
+                "Remove the HostComputer tag. Hostnames can uniquely identify internal systems."
+                    .into(),
         });
     }
 
@@ -367,10 +386,22 @@ fn check_software_fingerprint(findings: &mut Vec<SecurityFinding>, software: &So
     if let Some(sw) = &software.software {
         // Detect common editing software signatures
         let sw_lower = sw.to_lowercase();
-        let editing_tools = ["photoshop", "lightroom", "gimp", "darktable", "capture one", "affinity", "luminar"];
+        let editing_tools = [
+            "photoshop",
+            "lightroom",
+            "gimp",
+            "darktable",
+            "capture one",
+            "affinity",
+            "luminar",
+        ];
         let is_editor = editing_tools.iter().any(|t| sw_lower.contains(t));
 
-        let severity = if is_editor { Severity::Medium } else { Severity::Low };
+        let severity = if is_editor {
+            Severity::Medium
+        } else {
+            Severity::Low
+        };
         let extra = if is_editor {
             " This reveals post-processing and may indicate image manipulation."
         } else {
@@ -448,9 +479,13 @@ fn check_timing(findings: &mut Vec<SecurityFinding>, timestamps: &TimestampInfo)
     // The exif crate renders DateTime values ISO-style while raw EXIF uses colons;
     // accept both so the comparison works on real files.
     let parse_dt = |s: &str| {
-        ["%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"]
-            .iter()
-            .find_map(|fmt| chrono::NaiveDateTime::parse_from_str(s.trim(), fmt).ok())
+        [
+            "%Y:%m:%d %H:%M:%S",
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%dT%H:%M:%S",
+        ]
+        .iter()
+        .find_map(|fmt| chrono::NaiveDateTime::parse_from_str(s.trim(), fmt).ok())
     };
     let original = timestamps.datetime_original.as_deref().and_then(parse_dt);
     let digitized = timestamps.datetime_digitized.as_deref().and_then(parse_dt);
@@ -461,7 +496,13 @@ fn check_timing(findings: &mut Vec<SecurityFinding>, timestamps: &TimestampInfo)
         ("DateTime", modified),
     ];
 
-    let mut major: Option<(&str, chrono::NaiveDateTime, &str, chrono::NaiveDateTime, i64)> = None;
+    let mut major: Option<(
+        &str,
+        chrono::NaiveDateTime,
+        &str,
+        chrono::NaiveDateTime,
+        i64,
+    )> = None;
     for i in 0..times.len() {
         for j in (i + 1)..times.len() {
             let (name_a, t_a) = times[i];
@@ -477,12 +518,17 @@ fn check_timing(findings: &mut Vec<SecurityFinding>, timestamps: &TimestampInfo)
 
     // TIME-003: sub-threshold mismatch between capture and modification time.
     // A larger gap is reported by TIME-004 instead, avoiding duplicate findings.
+    // Compare parsed instants when both parse: the same instant rendered in
+    // different formats (raw colons vs ISO) is not a mismatch.
     if major.is_none() {
-        if let (Some(orig), Some(modif)) = (
-            &timestamps.datetime_original,
-            &timestamps.datetime_modified,
-        ) {
-            if orig != modif {
+        if let (Some(orig), Some(modif)) =
+            (&timestamps.datetime_original, &timestamps.datetime_modified)
+        {
+            let same_instant = match (original, modified) {
+                (Some(a), Some(b)) => a == b,
+                _ => orig == modif,
+            };
+            if !same_instant {
                 findings.push(SecurityFinding {
                     id: "TIME-003".into(),
                     severity: Severity::Medium,
@@ -540,7 +586,11 @@ fn check_format_anomaly(findings: &mut Vec<SecurityFinding>, file_info: &FileInf
     }
 }
 
-fn check_ai_metadata(findings: &mut Vec<SecurityFinding>, software: &SoftwareInfo, raw_exif: &HashMap<String, String>) {
+fn check_ai_metadata(
+    findings: &mut Vec<SecurityFinding>,
+    software: &SoftwareInfo,
+    raw_exif: &HashMap<String, String>,
+) {
     let mut ai_tool_found: Option<String> = None;
     let mut prompt_params_found = false;
     let mut c2pa_found = false;
@@ -551,20 +601,17 @@ fn check_ai_metadata(findings: &mut Vec<SecurityFinding>, software: &SoftwareInf
         "dall-e",
         "dalle",
         "bing image creator",
-        "bing",
         "civitai",
         "stable diffusion",
         "stablediffusion",
         "automatic1111",
         "comfyui",
         "sdxl",
-        "stable",
         "flux",
         "ideogram",
         "replika",
         "leonardo",
         "dreamstudio",
-        "dream",
         "glyph",
         "gpt-image",
         "openai image",
@@ -605,11 +652,16 @@ fn check_ai_metadata(findings: &mut Vec<SecurityFinding>, software: &SoftwareInf
                     break;
                 }
             }
-            if field_lower.contains("prompt") || field_lower.contains("parameters")
-                || field_lower.contains("steps:") || field_lower.contains("sampler")
-                || field_lower.contains("cfg scale") || field_lower.contains("seed:")
-                || field_lower.contains("negative prompt") || field_lower.contains("generation")
-                || field_lower.contains("\"prompt\"") || field_lower.contains("ai generated")
+            if field_lower.contains("prompt")
+                || field_lower.contains("parameters")
+                || field_lower.contains("steps:")
+                || field_lower.contains("sampler")
+                || field_lower.contains("cfg scale")
+                || field_lower.contains("seed:")
+                || field_lower.contains("negative prompt")
+                || field_lower.contains("generation")
+                || field_lower.contains("\"prompt\"")
+                || field_lower.contains("ai generated")
                 || field_lower.contains("ai-generated")
             {
                 prompt_params_found = true;
@@ -636,14 +688,22 @@ fn check_ai_metadata(findings: &mut Vec<SecurityFinding>, software: &SoftwareInf
         }
 
         if !prompt_params_found {
-            if key_lower.contains("prompt") || key_lower.contains("parameters")
-                || key_lower.contains("aigenerated") || key_lower.contains("ai generated")
-                || key_lower.contains("generator") || key_lower.contains("stable")
-                || key_lower.contains("dream") || value_lower.contains("prompt:")
-                || value_lower.contains("parameters:") || value_lower.contains("steps:")
-                || value_lower.contains("sampler:") || value_lower.contains("cfg scale")
-                || value_lower.contains("seed:") || value_lower.contains("negative prompt")
-                || value_lower.contains("ai generated") || value_lower.contains("generated by")
+            if key_lower.contains("prompt")
+                || key_lower.contains("parameters")
+                || key_lower.contains("aigenerated")
+                || key_lower.contains("ai generated")
+                || key_lower.contains("generator")
+                || key_lower.contains("stable")
+                || key_lower.contains("dream")
+                || value_lower.contains("prompt:")
+                || value_lower.contains("parameters:")
+                || value_lower.contains("steps:")
+                || value_lower.contains("sampler:")
+                || value_lower.contains("cfg scale")
+                || value_lower.contains("seed:")
+                || value_lower.contains("negative prompt")
+                || value_lower.contains("ai generated")
+                || value_lower.contains("generated by")
                 || value_lower.contains("diffusion")
             {
                 prompt_params_found = true;
@@ -692,9 +752,40 @@ fn check_ai_metadata(findings: &mut Vec<SecurityFinding>, software: &SoftwareInf
     }
 }
 
-fn check_suspicious_fields(findings: &mut Vec<SecurityFinding>, raw_exif: &HashMap<String, String>) {
+/// Pixel-based AI classifier result (local ONNX). Info severity only:
+/// the classifier never changes the risk score or level, because pixel
+/// classifiers produce false positives and this tool audits *metadata risk*.
+fn check_ai_pixel_detection(
+    findings: &mut Vec<SecurityFinding>,
+    ai_detection: Option<&AiDetection>,
+) {
+    if let Some(ai) = ai_detection {
+        if ai.is_ai_generated() {
+            findings.push(SecurityFinding {
+                id: "AI-005".into(),
+                severity: Severity::Info,
+                category: Category::ContentIntegrity,
+                title: "Pixel Analysis Suggests AI-Generated Image".into(),
+                description: "A local AI classifier estimates this image was AI-generated. Model output is statistical, not proof of origin.".into(),
+                detail: Some(format!(
+                    "AI probability: {:.1}% (threshold {:.0}%)",
+                    ai.probability_ai * 100.0,
+                    ai.threshold * 100.0
+                )),
+                recommendation: "Verify authenticity through provenance (C2PA/metadata) and source; do not rely on classifier output alone.".into(),
+            });
+        }
+    }
+}
+
+fn check_suspicious_fields(
+    findings: &mut Vec<SecurityFinding>,
+    raw_exif: &HashMap<String, String>,
+) {
     // Thumbnail presence — thumbnails can leak pre-edit content
-    let has_thumbnail = raw_exif.keys().any(|k| k.to_lowercase().contains("thumbnail") || k.to_lowercase().contains("jpeginterchange"));
+    let has_thumbnail = raw_exif.keys().any(|k| {
+        k.to_lowercase().contains("thumbnail") || k.to_lowercase().contains("jpeginterchange")
+    });
 
     if has_thumbnail {
         findings.push(SecurityFinding {
@@ -709,7 +800,10 @@ fn check_suspicious_fields(findings: &mut Vec<SecurityFinding>, raw_exif: &HashM
     }
 
     // MakerNote — can contain proprietary device fingerprints
-    if raw_exif.keys().any(|k| k.to_lowercase() == "makernote" || k.to_lowercase().contains("maker note")) {
+    if raw_exif
+        .keys()
+        .any(|k| k.to_lowercase() == "makernote" || k.to_lowercase().contains("maker note"))
+    {
         findings.push(SecurityFinding {
             id: "DEV-005".into(),
             severity: Severity::Low,
@@ -735,7 +829,6 @@ fn check_suspicious_fields(findings: &mut Vec<SecurityFinding>, raw_exif: &HashM
     }
 }
 
-
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ──────────────────────────────────────────────────────────────────────────────
@@ -757,7 +850,13 @@ fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         s.to_string()
     } else {
-        format!("{}… (truncated)", &s[..max])
+        // `max` is a byte budget; back off to a char boundary so slicing
+        // multi-byte UTF-8 near the cut cannot panic.
+        let mut end = max;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}… (truncated)", &s[..end])
     }
 }
 
@@ -834,5 +933,60 @@ mod tests {
         let mut findings = Vec::new();
         check_personal_data(&mut findings, &software);
         assert!(!has(&findings, "PII-010"));
+    }
+
+    #[test]
+    fn timestamp_same_instant_different_formats_is_not_mismatch() {
+        let timestamps = TimestampInfo {
+            datetime_original: Some("2024:01:01 12:00:00".into()),
+            datetime_modified: Some("2024-01-01T12:00:00".into()),
+            ..Default::default()
+        };
+        let mut findings = Vec::new();
+        check_timing(&mut findings, &timestamps);
+        assert!(!has(&findings, "TIME-003"));
+        assert!(!has(&findings, "TIME-004"));
+    }
+
+    #[test]
+    fn truncate_does_not_panic_on_multibyte_boundary() {
+        // 199 ASCII bytes + a 3-byte char straddling the 200-byte cut.
+        let mut s = "a".repeat(199);
+        s.push('€');
+        s.push_str("tail");
+        let out = truncate(&s, 200);
+        assert!(out.ends_with("… (truncated)"));
+        assert!(out.len() <= 200 + "… (truncated)".len());
+    }
+
+    #[test]
+    fn ai_pixel_detection_is_info_and_scores_zero() {
+        let ai = AiDetection::new(0.93, 0.5);
+        let mut findings = Vec::new();
+        check_ai_pixel_detection(&mut findings, Some(&ai));
+        assert!(has(&findings, "AI-005"));
+        assert_eq!(findings[0].severity.score(), 0);
+
+        let real = AiDetection::new(0.05, 0.5);
+        let mut findings = Vec::new();
+        check_ai_pixel_detection(&mut findings, Some(&real));
+        assert!(findings.is_empty());
+
+        let mut findings = Vec::new();
+        check_ai_pixel_detection(&mut findings, None);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn generic_words_do_not_trigger_ai_tool_detection() {
+        // Bare substrings like "stable"/"dream" in a description must not
+        // be reported as an AI generation tool.
+        let software = SoftwareInfo {
+            image_description: Some("A stable dream by the calm bing waterfall".into()),
+            ..Default::default()
+        };
+        let mut findings = Vec::new();
+        check_ai_metadata(&mut findings, &software, &HashMap::new());
+        assert!(!has(&findings, "AI-001"));
     }
 }

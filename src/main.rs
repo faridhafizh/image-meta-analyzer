@@ -1,12 +1,16 @@
+mod ai;
 mod analyzer;
+mod hash;
 mod report;
 mod security;
-mod hash;
+
+use std::path::PathBuf;
+use std::process;
+use std::sync::Arc;
 
 use clap::Parser;
 use colored::*;
-use std::path::PathBuf;
-use std::process;
+use rayon::prelude::*;
 
 /// Image Metadata Security Analyzer
 /// Extracts and audits EXIF/metadata from images for security and privacy risks.
@@ -32,24 +36,113 @@ struct Args {
     /// Verbose: print all raw EXIF tags
     #[arg(short, long)]
     verbose: bool,
+
+    /// Number of files to analyze in parallel (default: number of CPU cores)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(usize))]
+    jobs: Option<usize>,
+
+    /// Run the local AI-generated-image classifier (requires the `ai`
+    /// Cargo feature and an ONNX model; see --ai-model)
+    #[arg(long)]
+    ai: bool,
+
+    /// Path to the ONNX AI-detector model (implies --ai). Defaults to
+    /// $IMAGE_META_AI_MODEL or ./ai-detector.onnx when omitted.
+    #[arg(long, value_name = "PATH")]
+    ai_model: Option<PathBuf>,
+
+    /// Probability threshold (0.0-1.0) for the "ai_generated" AI label
+    #[arg(long, value_name = "P", value_parser = clap::value_parser!(f64))]
+    ai_threshold: Option<f64>,
 }
 
 fn main() {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if args.ai_model.is_some() {
+        args.ai = true;
+    }
+    let ai_threshold = args.ai_threshold.unwrap_or(0.5);
+    if !(0.0..=1.0).contains(&ai_threshold) {
+        eprintln!(
+            "{} --ai-threshold must be within 0.0..=1.0 (got {ai_threshold})",
+            "ERROR".red().bold()
+        );
+        process::exit(2);
+    }
+    if args.jobs == Some(0) {
+        eprintln!("{} --jobs must be at least 1", "ERROR".red().bold());
+        process::exit(2);
+    }
 
     // Keep `--json` stdout machine-parseable; the banner would corrupt it.
     if !args.json {
         print_banner();
     }
 
+    // Load the AI model once, before any file is processed. A missing or
+    // invalid model is a hard error: the user explicitly asked for AI.
+    let ai_engine: Option<Arc<ai::AiEngine>> = if args.ai {
+        let model_path = args.ai_model.clone().unwrap_or_else(ai::default_model_path);
+        match ai::AiEngine::load(&model_path) {
+            Ok(engine) => Some(Arc::new(engine)),
+            Err(e) => {
+                eprintln!(
+                    "{} Failed to load AI model '{}': {}",
+                    "ERROR".red().bold(),
+                    model_path.display(),
+                    e
+                );
+                process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
+    let jobs = args.jobs.unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    });
+
+    // Analyze in parallel; results stay in input order for deterministic
+    // text/JSON output. Text reports print after collection, so parallel
+    // workers never interleave terminal output.
+    let results: Vec<Result<analyzer::ImageReport, String>> = rayon::ThreadPoolBuilder::new()
+        .num_threads(jobs)
+        .build()
+        .map(|pool| {
+            pool.install(|| {
+                args.files
+                    .par_iter()
+                    .map(|path| {
+                        analyzer::analyze_image(
+                            path,
+                            args.verbose,
+                            ai_engine.as_deref(),
+                            ai_threshold,
+                        )
+                        .map_err(|e| format!("{path}: {e}", path = path.display()))
+                    })
+                    .collect()
+            })
+        })
+        .unwrap_or_else(|_| {
+            args.files
+                .iter()
+                .map(|path| {
+                    analyzer::analyze_image(path, args.verbose, ai_engine.as_deref(), ai_threshold)
+                        .map_err(|e| format!("{path}: {e}", path = path.display()))
+                })
+                .collect()
+        });
+
     let mut all_reports = Vec::new();
     let mut had_error = false;
-
-    for path in &args.files {
-        match analyzer::analyze_image(path, args.verbose) {
+    for (path, result) in args.files.iter().zip(results) {
+        match result {
             Ok(report) => {
                 if args.json {
-                    // Collect for JSON output
                     all_reports.push(report);
                 } else {
                     report::print_report(&report, args.warnings_only);
@@ -60,7 +153,7 @@ fn main() {
                     "{} Failed to analyze '{}': {}",
                     "ERROR".red().bold(),
                     path.display(),
-                    e
+                    strip_path_prefix(&e, path)
                 );
                 had_error = true;
             }
@@ -73,10 +166,19 @@ fn main() {
 
         if let Some(ref out_path) = args.output {
             if let Err(e) = std::fs::write(out_path, &json_out) {
-                eprintln!("{} Could not write to '{}': {}", "ERROR".red().bold(), out_path.display(), e);
+                eprintln!(
+                    "{} Could not write to '{}': {}",
+                    "ERROR".red().bold(),
+                    out_path.display(),
+                    e
+                );
                 process::exit(1);
             }
-            println!("{} Report saved to '{}'", "✓".green().bold(), out_path.display());
+            println!(
+                "{} Report saved to '{}'",
+                "✓".green().bold(),
+                out_path.display()
+            );
         } else {
             println!("{}", json_out);
         }
@@ -85,6 +187,11 @@ fn main() {
     if had_error {
         process::exit(1);
     }
+}
+
+fn strip_path_prefix(msg: &str, path: &std::path::Path) -> String {
+    let prefix = format!("{}: ", path.display());
+    msg.strip_prefix(&prefix).unwrap_or(msg).to_string()
 }
 
 fn print_banner() {

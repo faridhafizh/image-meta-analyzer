@@ -127,6 +127,35 @@ JSON output is a parseable array (the banner is suppressed). Each report include
 ./image_meta_analyzer --help
 ```
 
+### Parallel batch analysis
+
+Files are analyzed in parallel (bounded by `--jobs`; default is one worker per CPU core). Output order always matches the order files were given on the command line.
+
+```bash
+./image_meta_analyzer *.jpg --jobs 4
+```
+
+### Local AI detection (optional, CPU only)
+
+An optional pixel-based classifier estimates whether an image is AI-generated. It runs entirely locally via [ONNX](https://onnx.ai/) inference (pure-Rust `tract`, CPU only) — no network, no GPU, no model bundled in the binary.
+
+Build with the `ai` feature, then supply your own model file:
+
+```bash
+cargo build --release --features ai
+./image_meta_analyzer photo.png --ai --ai-model ./ai-detector.onnx
+```
+
+**Model contract (v1):** the model takes a float32 NCHW tensor `[1, 3, H, W]` (RGB, ImageNet mean/std normalization: mean `[0.485, 0.456, 0.406]`, std `[0.229, 0.224, 0.225]`) at its declared spatial size (224×224 if dynamic), and returns either `[1, 2]` logits/probabilities (index 1 = AI-generated, index 0 = real) or `[1, 1]` for AI-generated. Any compatible `.onnx` works; choose one whose license and accuracy you have verified for your use case.
+
+Notes:
+
+- `--ai-model` implies `--ai`; without either, the model path defaults to `$IMAGE_META_AI_MODEL`, then `./ai-detector.onnx`.
+- A missing/invalid model is a hard error (exit 1) before any file is processed.
+- Results appear as an `ai_detection` JSON object and an **AI Detection** report section. Above `--ai-threshold` (default `0.5`) an Info-severity `AI-005` finding is added. It never changes the risk score or level: classifier output is statistical, not proof of origin.
+- With `--ai`, `--features ai` also enables full pixel decoding for classification; without it, the default build stays lean (no inference code linked).
+- HEIC pixel decoding is not supported by the `image` crate, so `--ai` is skipped (with a stderr warning) for undecodable files.
+
 ### Options summary
 
 | Option             | Description                                      |
@@ -135,6 +164,8 @@ JSON output is a parseable array (the banner is suppressed). Each report include
 | `--json`           | Output reports as JSON (banner suppressed)       |
 | `--output <FILE>`  | Write the report to a file (use with `--json`)   |
 | `--verbose`        | Dump all raw EXIF tags                           |
+| `--jobs <N>`       | Files to analyze in parallel (default: CPU cores) |
+| `--ai` / `--ai-model <PATH>` / `--ai-threshold <P>` | Local AI-generated-image classification (needs `--features ai` build) |
 | `--help`           | Show help                                        |
 
 ---
@@ -225,7 +256,12 @@ convert photo.jpg -strip clean_photo.jpg
 ```
 image-meta-analyzer/
 ├── src/
-│   └── main.rs        # Binary entry point (CLI, analysis, reporting)
+│   ├── main.rs        # CLI entry point, parallel batch, AI startup
+│   ├── analyzer.rs    # Single-open analysis pipeline (hash, dims, EXIF, PNG text)
+│   ├── security.rs    # Risk findings (GPS, PII, AI metadata/pixel checks)
+│   ├── ai.rs          # Local ONNX AI-generated classifier (feature `ai`)
+│   ├── hash.rs        # Streaming SHA-256/MD5
+│   └── report.rs      # Text report rendering
 ├── Cargo.toml         # Package manifest & dependencies
 ├── Cargo.lock         # Locked dependency versions
 ├── LICENSE            # MIT license
@@ -250,8 +286,10 @@ Build artifacts are generated in `target/` by Cargo.
 | `chrono`               | Timestamp formatting                       |
 | `regex`                | PII and software-version pattern detection |
 | `humansize`            | Human-readable file sizes                  |
+| `rayon`                | Parallel batch analysis                    |
+| `tract-onnx` (optional, `--features ai`) | Pure-Rust CPU ONNX inference for the local AI classifier |
 
-The release profile is optimized for speed and size (`opt-level = 3`, `strip = true`).
+The release profile is optimized for speed and size (`opt-level = 3`, `strip = true`). The default build (without `--features ai`) contains no inference code; the `ai` feature adds `tract-onnx` and yields a larger binary with CPU AI classification.
 
 ---
 
@@ -270,6 +308,7 @@ Before submitting, please run:
 cargo fmt
 cargo clippy
 cargo test
+cargo test --features ai   # AI engine unit tests (output mapping, errors)
 ```
 
 ---
