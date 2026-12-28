@@ -1,16 +1,22 @@
 mod ai;
 mod analyzer;
+mod dimensions;
+mod format;
 mod hash;
+mod patterns;
 mod report;
 mod security;
+mod style;
 
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
 
 use clap::Parser;
-use colored::*;
 use rayon::prelude::*;
+
+use style::StyleExt;
 
 /// Image Metadata Security Analyzer
 /// Extracts and audits EXIF/metadata from images for security and privacy risks.
@@ -54,6 +60,16 @@ struct Args {
     /// Probability threshold (0.0-1.0) for the "ai_generated" AI label
     #[arg(long, value_name = "P", value_parser = clap::value_parser!(f64))]
     ai_threshold: Option<f64>,
+}
+
+fn analyze_one(
+    path: &std::path::Path,
+    verbose: bool,
+    ai_engine: Option<&ai::AiEngine>,
+    ai_threshold: f64,
+) -> Result<analyzer::ImageReport, String> {
+    analyzer::analyze_image(path, verbose, ai_engine, ai_threshold)
+        .map_err(|e| format!("{path}: {e}", path = path.display()))
 }
 
 fn main() {
@@ -107,35 +123,35 @@ fn main() {
 
     // Analyze in parallel; results stay in input order for deterministic
     // text/JSON output. Text reports print after collection, so parallel
-    // workers never interleave terminal output.
-    let results: Vec<Result<analyzer::ImageReport, String>> = rayon::ThreadPoolBuilder::new()
-        .num_threads(jobs)
-        .build()
-        .map(|pool| {
-            pool.install(|| {
+    // workers never interleave terminal output. A single file skips pool
+    // construction entirely.
+    let results: Vec<Result<analyzer::ImageReport, String>> = if jobs == 1 || args.files.len() == 1
+    {
+        args.files
+            .iter()
+            .map(|path| analyze_one(path, args.verbose, ai_engine.as_deref(), ai_threshold))
+            .collect()
+    } else {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(jobs)
+            .build()
+            .map(|pool| {
+                pool.install(|| {
+                    args.files
+                        .par_iter()
+                        .map(|path| {
+                            analyze_one(path, args.verbose, ai_engine.as_deref(), ai_threshold)
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_else(|_| {
                 args.files
-                    .par_iter()
-                    .map(|path| {
-                        analyzer::analyze_image(
-                            path,
-                            args.verbose,
-                            ai_engine.as_deref(),
-                            ai_threshold,
-                        )
-                        .map_err(|e| format!("{path}: {e}", path = path.display()))
-                    })
+                    .iter()
+                    .map(|path| analyze_one(path, args.verbose, ai_engine.as_deref(), ai_threshold))
                     .collect()
             })
-        })
-        .unwrap_or_else(|_| {
-            args.files
-                .iter()
-                .map(|path| {
-                    analyzer::analyze_image(path, args.verbose, ai_engine.as_deref(), ai_threshold)
-                        .map_err(|e| format!("{path}: {e}", path = path.display()))
-                })
-                .collect()
-        });
+    };
 
     let mut all_reports = Vec::new();
     let mut had_error = false;
@@ -161,18 +177,32 @@ fn main() {
     }
 
     if args.json {
-        let json_out = serde_json::to_string_pretty(&all_reports)
-            .unwrap_or_else(|e| format!("{{\"error\": \"{}\"}}", e));
-
+        // Stream the JSON through a buffered writer instead of building
+        // one giant String for the whole batch in memory.
+        let write_error = |context: &str, e: &dyn std::fmt::Display| {
+            eprintln!("{} Could not {}: {}", "ERROR".red().bold(), context, e);
+            process::exit(1);
+        };
         if let Some(ref out_path) = args.output {
-            if let Err(e) = std::fs::write(out_path, &json_out) {
-                eprintln!(
-                    "{} Could not write to '{}': {}",
-                    "ERROR".red().bold(),
-                    out_path.display(),
-                    e
-                );
-                process::exit(1);
+            match std::fs::File::create(out_path) {
+                Ok(file) => {
+                    let mut writer = BufWriter::new(file);
+                    if let Err(e) = serde_json::to_writer_pretty(&mut writer, &all_reports) {
+                        write_error(&format!("serialize report to '{}'", out_path.display()), &e);
+                    }
+                    if let Err(e) = writeln!(writer).and_then(|()| writer.flush()) {
+                        write_error(&format!("write report to '{}'", out_path.display()), &e);
+                    }
+                }
+                Err(e) => {
+                    eprintln!(
+                        "{} Could not write to '{}': {}",
+                        "ERROR".red().bold(),
+                        out_path.display(),
+                        e
+                    );
+                    process::exit(1);
+                }
             }
             println!(
                 "{} Report saved to '{}'",
@@ -180,7 +210,14 @@ fn main() {
                 out_path.display()
             );
         } else {
-            println!("{}", json_out);
+            let stdout = std::io::stdout();
+            let mut writer = BufWriter::new(stdout.lock());
+            if let Err(e) = serde_json::to_writer_pretty(&mut writer, &all_reports) {
+                write_error("serialize report to stdout", &e);
+            }
+            if let Err(e) = writeln!(writer).and_then(|()| writer.flush()) {
+                write_error("write report to stdout", &e);
+            }
         }
     }
 

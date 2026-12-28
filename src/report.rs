@@ -1,6 +1,6 @@
 use crate::analyzer::ImageReport;
 use crate::security::{SecurityFinding, Severity};
-use colored::*;
+use crate::style::StyleExt;
 
 pub fn print_report(report: &ImageReport, warnings_only: bool) {
     let divider = "─".repeat(62);

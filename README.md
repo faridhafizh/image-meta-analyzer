@@ -261,7 +261,11 @@ image-meta-analyzer/
 │   ├── security.rs    # Risk findings (GPS, PII, AI metadata/pixel checks)
 │   ├── ai.rs          # Local ONNX AI-generated classifier (feature `ai`)
 │   ├── hash.rs        # Streaming SHA-256/MD5
-│   └── report.rs      # Text report rendering
+│   ├── report.rs      # Text report rendering
+│   ├── dimensions.rs  # Header-only dimension/color parsing (no decoders)
+│   ├── patterns.rs    # Hand-written PII/version scanners
+│   ├── format.rs      # Hex, size, and timestamp formatting/parsing
+│   └── style.rs       # ANSI terminal styling (NO_COLOR/TTY aware)
 ├── Cargo.toml         # Package manifest & dependencies
 ├── Cargo.lock         # Locked dependency versions
 ├── LICENSE            # MIT license
@@ -277,19 +281,23 @@ Build artifacts are generated in `target/` by Cargo.
 | Crate                  | Purpose                                    |
 |------------------------|--------------------------------------------|
 | `kamadak-exif`         | EXIF tag parsing                           |
-| `image`                | Pixel dimensions & format detection        |
 | `clap`                 | CLI argument parsing                       |
-| `colored`              | Terminal color output                      |
-| `serde` / `serde_json` | JSON report serialization                  |
+| `serde` / `serde_json` | JSON report streaming serialization        |
 | `sha2` / `md-5`        | File integrity hashing                     |
-| `hex`                  | Hash hex encoding                          |
-| `chrono`               | Timestamp formatting                       |
-| `regex`                | PII and software-version pattern detection |
-| `humansize`            | Human-readable file sizes                  |
 | `rayon`                | Parallel batch analysis                    |
-| `tract-onnx` (optional, `--features ai`) | Pure-Rust CPU ONNX inference for the local AI classifier |
+| `image` + `tract-onnx` (optional, `--features ai`) | Pixel decoding and pure-Rust CPU ONNX inference for the local AI classifier |
 
-The release profile is optimized for speed and size (`opt-level = 3`, `strip = true`). The default build (without `--features ai`) contains no inference code; the `ai` feature adds `tract-onnx` and yields a larger binary with CPU AI classification.
+Small utilities are implemented in-tree instead of pulling crates: ANSI
+terminal styling (`src/style.rs`), hex/size/timestamp formatting
+(`src/format.rs`), PII/version pattern scanners (`src/patterns.rs`), and
+header-only dimension parsing (`src/dimensions.rs`). Pixel dimensions and
+color mode are read from file headers, so the default build links no image
+decoders; the `image` crate is only compiled with `--features ai`.
+
+The release profile is tuned for speed and size (`opt-level = 3`, fat LTO,
+`codegen-units = 1`, `panic = "abort"`, `strip = true`). The default build
+(without `--features ai`) contains no inference or decoder code; the `ai`
+feature adds `tract-onnx` and yields a larger binary with CPU AI classification.
 
 ---
 

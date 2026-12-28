@@ -11,17 +11,10 @@ path = "src/main.rs"
 
 [dependencies]
 # EXIF parsing
-# kamadak-exif = "0.5" Change to latest version
 kamadak-exif = "0.6.1"
 
-# Image format detection and basic info
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp"] }
-
-# CLI argument parsing
-clap = { version = "4", features = ["derive"] }
-
-# Colored terminal output
-colored = "2"
+# CLI argument parsing (no `color` feature: terminal styling is handled by src/style.rs)
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 
 # Serialization (for JSON report output)
 serde = { version = "1", features = ["derive"] }
@@ -30,28 +23,32 @@ serde_json = "1"
 # File hashing (SHA-256, MD5)
 sha2 = "0.10"
 md-5 = "0.10"
-hex = "0.4"
-regex = "1"
-
-# Time formatting
-chrono = { version = "0.4", features = ["serde"] }
-
-# Human-readable file sizes
-humansize = "2"
 
 # Parallel batch processing
 rayon = "1"
 
+# Pixel decoding, only needed for optional local AI inference.
+# The default build parses image dimensions from headers (src/dimensions.rs)
+# and never links decoder code.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp"], optional = true }
+
 # Optional local AI inference (pure-Rust ONNX, CPU only)
 tract-onnx = { version = "0.23", optional = true }
 
-# GPS coordinate formatting (DMS)
-# (implemented manually, no extra dep needed)
+[dev-dependencies]
+# Tests encode fixture images; dev-dependencies do not enter the release binary.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp"] }
 
 [features]
 default = []
-ai = ["tract-onnx"]
+ai = ["tract-onnx", "dep:image"]
+
+[lints.clippy]
+unwrap_used = "deny"
 
 [profile.release]
 opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true

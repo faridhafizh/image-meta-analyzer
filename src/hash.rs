@@ -3,6 +3,8 @@ use std::io::{self, Read};
 use md5::{Digest as _, Md5};
 use sha2::Sha256;
 
+use crate::format::encode_hex_lower;
+
 /// Streams `reader` once, updating SHA-256 and MD5 together, and returns
 /// (sha256_hex, md5_hex). The caller owns positioning the reader.
 pub fn compute_hashes<R: Read>(reader: &mut R) -> io::Result<(String, String)> {
@@ -18,7 +20,10 @@ pub fn compute_hashes<R: Read>(reader: &mut R) -> io::Result<(String, String)> {
         sha.update(chunk);
         md5.update(chunk);
     }
-    Ok((hex::encode(sha.finalize()), hex::encode(md5.finalize())))
+    Ok((
+        encode_hex_lower(&sha.finalize()),
+        encode_hex_lower(&md5.finalize()),
+    ))
 }
 
 #[cfg(test)]

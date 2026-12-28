@@ -3,12 +3,12 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use chrono::Utc;
 use exif::{In, Reader, Tag, Value};
-use image::ImageDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::{AiDetection, AiEngine};
+use crate::dimensions;
+use crate::format::{format_size_decimal, now_rfc3339_utc};
 use crate::hash;
 use crate::security::{self, SecurityFinding};
 
@@ -149,19 +149,22 @@ pub fn analyze_image(
     ai_engine: Option<&AiEngine>,
     ai_threshold: f64,
 ) -> Result<ImageReport, Box<dyn std::error::Error>> {
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     let size_bytes = file.metadata()?.len();
+    // One buffered reader is reused (and re-seeked) for every pass so the
+    // file is opened once and reads stay buffered throughout.
+    let mut reader = BufReader::with_capacity(256 * 1024, &file);
 
     // ── Format sniff from magic bytes (first 16 bytes only) ──────────────────
     let mut header = [0u8; 16];
-    let header_len = file.read(&mut header)?;
+    let header_len = reader.read(&mut header)?;
     let format = detect_format(&header[..header_len]);
     let mime_type = format_to_mime(&format);
-    let size_human = humansize::format_size(size_bytes, humansize::DECIMAL);
+    let size_human = format_size_decimal(size_bytes);
 
     // ── Streaming hashes ─────────────────────────────────────────────────────
-    file.seek(SeekFrom::Start(0))?;
-    let (sha256, md5) = hash::compute_hashes(&mut file)?;
+    reader.seek(SeekFrom::Start(0))?;
+    let (sha256, md5) = hash::compute_hashes(&mut reader)?;
 
     let file_info = FileInfo {
         size_bytes,
@@ -174,14 +177,10 @@ pub fn analyze_image(
 
     // ── Pixel dimensions + color mode from headers only (no full decode) ─────
     let mut image_info = ImageInfo::default();
-    file.seek(SeekFrom::Start(0))?;
-    if let Ok(reader) = image::ImageReader::new(BufReader::new(&file)).with_guessed_format() {
-        if let Ok(decoder) = reader.into_decoder() {
-            let (w, h) = decoder.dimensions();
-            image_info.width = w;
-            image_info.height = h;
-            image_info.color_mode = format!("{:?}", decoder.color_type());
-        }
+    if let Some(info) = dimensions::parse_header_info(&mut reader, &format) {
+        image_info.width = info.width;
+        image_info.height = info.height;
+        image_info.color_mode = info.color_mode;
     }
 
     // ── EXIF parsing (single pass) ───────────────────────────────────────────
@@ -190,11 +189,10 @@ pub fn analyze_image(
     let mut timestamps = TimestampInfo::default();
     let mut software_info = SoftwareInfo::default();
     let mut raw_exif: HashMap<String, String> = HashMap::new();
-    file.seek(SeekFrom::Start(0))?;
+    reader.seek(SeekFrom::Start(0))?;
     {
-        let mut bufreader = BufReader::new(&file);
         let exif_reader = Reader::new();
-        if let Ok(exif) = exif_reader.read_from_container(&mut bufreader) {
+        if let Ok(exif) = exif_reader.read_from_container(&mut reader) {
             for field in exif.fields() {
                 let tag_name = format!("{}", field.tag);
                 let value_str = field.display_value().with_unit(&exif).to_string();
@@ -213,54 +211,48 @@ pub fn analyze_image(
                     Tag::Orientation => {
                         image_info.orientation = Some(decode_orientation(&field.value))
                     }
-                    Tag::XResolution => image_info.x_resolution = Some(value_str.clone()),
-                    Tag::YResolution => image_info.y_resolution = Some(value_str.clone()),
-                    Tag::ResolutionUnit => image_info.resolution_unit = Some(value_str.clone()),
-                    Tag::ColorSpace => image_info.color_space = Some(value_str.clone()),
+                    Tag::XResolution => image_info.x_resolution = Some(value_str),
+                    Tag::YResolution => image_info.y_resolution = Some(value_str),
+                    Tag::ResolutionUnit => image_info.resolution_unit = Some(value_str),
+                    Tag::ColorSpace => image_info.color_space = Some(value_str),
 
                     // ── Camera ───────────────────────────────────────────────
-                    Tag::Make => camera_info.make = Some(value_str.clone()),
-                    Tag::Model => camera_info.model = Some(value_str.clone()),
-                    Tag::LensMake => camera_info.lens_make = Some(value_str.clone()),
-                    Tag::LensModel => camera_info.lens_model = Some(value_str.clone()),
+                    Tag::Make => camera_info.make = Some(value_str),
+                    Tag::Model => camera_info.model = Some(value_str),
+                    Tag::LensMake => camera_info.lens_make = Some(value_str),
+                    Tag::LensModel => camera_info.lens_model = Some(value_str),
                     // BodySerialNumber (0xA431) is the camera body serial;
                     // it was previously stored in `serial_number`, leaving
                     // `body_serial` permanently empty.
-                    Tag::BodySerialNumber => camera_info.body_serial = Some(value_str.clone()),
-                    Tag::ExposureTime => camera_info.exposure_time = Some(value_str.clone()),
-                    Tag::FNumber => camera_info.f_number = Some(value_str.clone()),
-                    Tag::PhotographicSensitivity => camera_info.iso = Some(value_str.clone()),
-                    Tag::FocalLength => camera_info.focal_length = Some(value_str.clone()),
-                    Tag::FocalLengthIn35mmFilm => {
-                        camera_info.focal_length_35mm = Some(value_str.clone())
-                    }
-                    Tag::Flash => camera_info.flash = Some(value_str.clone()),
-                    Tag::WhiteBalance => camera_info.white_balance = Some(value_str.clone()),
-                    Tag::MeteringMode => camera_info.metering_mode = Some(value_str.clone()),
-                    Tag::ExposureProgram => camera_info.exposure_program = Some(value_str.clone()),
-                    Tag::ExposureBiasValue => camera_info.exposure_bias = Some(value_str.clone()),
+                    Tag::BodySerialNumber => camera_info.body_serial = Some(value_str),
+                    Tag::ExposureTime => camera_info.exposure_time = Some(value_str),
+                    Tag::FNumber => camera_info.f_number = Some(value_str),
+                    Tag::PhotographicSensitivity => camera_info.iso = Some(value_str),
+                    Tag::FocalLength => camera_info.focal_length = Some(value_str),
+                    Tag::FocalLengthIn35mmFilm => camera_info.focal_length_35mm = Some(value_str),
+                    Tag::Flash => camera_info.flash = Some(value_str),
+                    Tag::WhiteBalance => camera_info.white_balance = Some(value_str),
+                    Tag::MeteringMode => camera_info.metering_mode = Some(value_str),
+                    Tag::ExposureProgram => camera_info.exposure_program = Some(value_str),
+                    Tag::ExposureBiasValue => camera_info.exposure_bias = Some(value_str),
 
                     // ── Timestamps ───────────────────────────────────────────
-                    Tag::DateTimeOriginal => timestamps.datetime_original = Some(value_str.clone()),
-                    Tag::DateTimeDigitized => {
-                        timestamps.datetime_digitized = Some(value_str.clone())
-                    }
-                    Tag::DateTime => timestamps.datetime_modified = Some(value_str.clone()),
-                    Tag::SubSecTime => timestamps.subsec_time = Some(value_str.clone()),
-                    Tag::OffsetTimeOriginal => timestamps.timezone_offset = Some(value_str.clone()),
+                    Tag::DateTimeOriginal => timestamps.datetime_original = Some(value_str),
+                    Tag::DateTimeDigitized => timestamps.datetime_digitized = Some(value_str),
+                    Tag::DateTime => timestamps.datetime_modified = Some(value_str),
+                    Tag::SubSecTime => timestamps.subsec_time = Some(value_str),
+                    Tag::OffsetTimeOriginal => timestamps.timezone_offset = Some(value_str),
                     Tag::OffsetTime | Tag::OffsetTimeDigitized => {
                         if timestamps.timezone_offset.is_none() {
-                            timestamps.timezone_offset = Some(value_str.clone())
+                            timestamps.timezone_offset = Some(value_str)
                         }
                     }
 
                     // ── Software / Authoring ─────────────────────────────────
-                    Tag::Software => software_info.software = Some(value_str.clone()),
-                    Tag::Artist => software_info.artist = Some(value_str.clone()),
-                    Tag::Copyright => software_info.copyright = Some(value_str.clone()),
-                    Tag::ImageDescription => {
-                        software_info.image_description = Some(value_str.clone())
-                    }
+                    Tag::Software => software_info.software = Some(value_str),
+                    Tag::Artist => software_info.artist = Some(value_str),
+                    Tag::Copyright => software_info.copyright = Some(value_str),
+                    Tag::ImageDescription => software_info.image_description = Some(value_str),
                     Tag::UserComment => {
                         software_info.user_comment = Some(clean_user_comment(&field.value))
                     }
@@ -278,12 +270,8 @@ pub fn analyze_image(
                     t if t.number() == 0x9ca1 => {
                         software_info.xp_keywords = decode_utf16le_value(&field.value)
                     }
-                    t if t.number() == 0x010d => {
-                        software_info.document_name = Some(value_str.clone())
-                    }
-                    t if t.number() == 0x013c => {
-                        software_info.host_computer = Some(value_str.clone())
-                    }
+                    t if t.number() == 0x010d => software_info.document_name = Some(value_str),
+                    t if t.number() == 0x013c => software_info.host_computer = Some(value_str),
 
                     // ── GPS ──────────────────────────────────────────────────
                     Tag::GPSLatitude
@@ -312,11 +300,12 @@ pub fn analyze_image(
     // misses them entirely. Exposed via raw_exif so the security checks
     // (which scan keys and values) see them.
     if format == "PNG" {
-        file.seek(SeekFrom::Start(0))?;
-        for (keyword, text) in collect_png_text(&mut file) {
+        reader.seek(SeekFrom::Start(0))?;
+        for (keyword, text) in collect_png_text(&mut reader) {
             raw_exif.insert(format!("PngText:{keyword}"), text);
         }
     }
+    drop(reader);
 
     // ── Optional local AI pixel classification ───────────────────────────────
     let ai_detection = run_ai_classification(&file, ai_engine, ai_threshold);
@@ -356,7 +345,7 @@ pub fn analyze_image(
             .unwrap_or_default()
             .to_string_lossy()
             .to_string(),
-        analysis_timestamp: Utc::now().to_rfc3339(),
+        analysis_timestamp: now_rfc3339_utc(),
         file_info,
         image_info,
         camera_info,
@@ -560,7 +549,11 @@ fn collect_png_text<R: Read + Seek>(reader: &mut R) -> Vec<(String, String)> {
         if reader.read_exact(&mut header).is_err() {
             break;
         }
-        let len = u32::from_be_bytes(header[..4].try_into().unwrap());
+        let len = u32::from_be_bytes(
+            header[..4]
+                .try_into()
+                .expect("chunk length slice is exactly 4 bytes"),
+        );
         let chunk_type = &header[4..8];
         if len > 64 * 1024 * 1024 {
             break; // implausible chunk size: stop scanning this file
@@ -720,8 +713,8 @@ fn decode_utf16le_value(val: &Value) -> Option<String> {
         _ => return None,
     };
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes(pair.try_into().unwrap()))
+        .chunks(2)
+        .filter_map(|pair| pair.try_into().ok().map(u16::from_le_bytes))
         .collect();
     let text = String::from_utf16_lossy(&units);
     let text = text.trim_start_matches('\u{feff}').trim_end_matches('\0');

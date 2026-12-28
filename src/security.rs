@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::AiDetection;
 use crate::analyzer::{CameraInfo, FileInfo, GpsInfo, SoftwareInfo, TimestampInfo};
+use crate::format::{format_naive_datetime, parse_exif_datetime};
+use crate::patterns::{find_email, find_name, find_phone, find_version};
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Security finding types
@@ -298,13 +298,13 @@ fn check_personal_data(findings: &mut Vec<SecurityFinding>, software: &SoftwareI
         let mut kinds: Vec<&str> = Vec::new();
         let mut samples: Vec<&str> = Vec::new();
         for (kind, found) in [
-            ("phone", PHONE_RE.find(comment)),
-            ("email", EMAIL_RE.find(comment)),
-            ("name", NAME_RE.find(comment)),
+            ("phone", find_phone(comment)),
+            ("email", find_email(comment)),
+            ("name", find_name(comment)),
         ] {
             if let Some(m) = found {
                 kinds.push(kind);
-                samples.push(m.as_str());
+                samples.push(m);
             }
         }
 
@@ -422,14 +422,14 @@ fn check_software_fingerprint(findings: &mut Vec<SecurityFinding>, software: &So
         });
 
         // SW-003: version numbers expose the exact toolchain.
-        if let Some(m) = VERSION_RE.find(sw) {
+        if let Some(m) = find_version(sw) {
             findings.push(SecurityFinding {
                 id: "SW-003".into(),
                 severity: Severity::Low,
                 category: Category::SoftwareFingerprint,
                 title: "Software Version Detected".into(),
                 description: "The Software field contains a version number, which can indicate the exact toolchain and potential known vulnerabilities.".into(),
-                detail: Some(format!("Software: {}", m.as_str())),
+                detail: Some(format!("Software: {}", m)),
                 recommendation: "Remove or anonymize the Software tag to prevent exposing version-specific details.".into(),
             });
         }
@@ -478,15 +478,7 @@ fn check_timing(findings: &mut Vec<SecurityFinding>, timestamps: &TimestampInfo)
 
     // The exif crate renders DateTime values ISO-style while raw EXIF uses colons;
     // accept both so the comparison works on real files.
-    let parse_dt = |s: &str| {
-        [
-            "%Y:%m:%d %H:%M:%S",
-            "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S",
-        ]
-        .iter()
-        .find_map(|fmt| chrono::NaiveDateTime::parse_from_str(s.trim(), fmt).ok())
-    };
+    let parse_dt = |s: &str| parse_exif_datetime(s.trim());
     let original = timestamps.datetime_original.as_deref().and_then(parse_dt);
     let digitized = timestamps.datetime_digitized.as_deref().and_then(parse_dt);
     let modified = timestamps.datetime_modified.as_deref().and_then(parse_dt);
@@ -496,21 +488,16 @@ fn check_timing(findings: &mut Vec<SecurityFinding>, timestamps: &TimestampInfo)
         ("DateTime", modified),
     ];
 
-    let mut major: Option<(
-        &str,
-        chrono::NaiveDateTime,
-        &str,
-        chrono::NaiveDateTime,
-        i64,
-    )> = None;
+    let mut major: Option<(&str, i64, &str, i64, i64)> = None;
     for i in 0..times.len() {
         for j in (i + 1)..times.len() {
             let (name_a, t_a) = times[i];
             let (name_b, t_b) = times[j];
             if let (Some(a), Some(b)) = (t_a, t_b) {
-                let diff = if a > b { a - b } else { b - a };
-                if diff.num_hours() > 24 {
-                    major = Some((name_a, a, name_b, b, diff.num_hours()));
+                let diff_seconds = (a - b).abs();
+                let diff_hours = diff_seconds / 3_600;
+                if diff_hours > 24 {
+                    major = Some((name_a, a, name_b, b, diff_hours));
                 }
             }
         }
@@ -552,7 +539,11 @@ fn check_timing(findings: &mut Vec<SecurityFinding>, timestamps: &TimestampInfo)
             description: "EXIF timestamp fields disagree by more than 24 hours, suggesting the image may have been edited or its clock was misconfigured.".into(),
             detail: Some(format!(
                 "{}: {}  |  {}: {}  (diff: {}h)",
-                name_a, a, name_b, b, hours
+                name_a,
+                format_naive_datetime(a),
+                name_b,
+                format_naive_datetime(b),
+                hours
             )),
             recommendation: "Verify the image chain of custody if authenticity matters.".into(),
         });
@@ -643,32 +634,30 @@ fn check_ai_metadata(
         &software.host_computer,
     ];
 
-    for field_opt in software_fields.iter() {
-        if let Some(field) = field_opt {
-            let field_lower = field.to_lowercase();
-            for tool in ai_tools.iter() {
-                if field_lower.contains(tool) && ai_tool_found.is_none() {
-                    ai_tool_found = Some(tool.to_string());
-                    break;
-                }
+    for field in software_fields.iter().copied().flatten() {
+        let field_lower = field.to_lowercase();
+        for tool in ai_tools.iter() {
+            if field_lower.contains(tool) && ai_tool_found.is_none() {
+                ai_tool_found = Some(tool.to_string());
+                break;
             }
-            if field_lower.contains("prompt")
-                || field_lower.contains("parameters")
-                || field_lower.contains("steps:")
-                || field_lower.contains("sampler")
-                || field_lower.contains("cfg scale")
-                || field_lower.contains("seed:")
-                || field_lower.contains("negative prompt")
-                || field_lower.contains("generation")
-                || field_lower.contains("\"prompt\"")
-                || field_lower.contains("ai generated")
-                || field_lower.contains("ai-generated")
-            {
-                prompt_params_found = true;
-            }
-            if field_lower.contains("c2pa") {
-                c2pa_found = true;
-            }
+        }
+        if field_lower.contains("prompt")
+            || field_lower.contains("parameters")
+            || field_lower.contains("steps:")
+            || field_lower.contains("sampler")
+            || field_lower.contains("cfg scale")
+            || field_lower.contains("seed:")
+            || field_lower.contains("negative prompt")
+            || field_lower.contains("generation")
+            || field_lower.contains("\"prompt\"")
+            || field_lower.contains("ai generated")
+            || field_lower.contains("ai-generated")
+        {
+            prompt_params_found = true;
+        }
+        if field_lower.contains("c2pa") {
+            c2pa_found = true;
         }
     }
 
@@ -687,8 +676,8 @@ fn check_ai_metadata(
             }
         }
 
-        if !prompt_params_found {
-            if key_lower.contains("prompt")
+        if !prompt_params_found
+            && (key_lower.contains("prompt")
                 || key_lower.contains("parameters")
                 || key_lower.contains("aigenerated")
                 || key_lower.contains("ai generated")
@@ -704,10 +693,9 @@ fn check_ai_metadata(
                 || value_lower.contains("negative prompt")
                 || value_lower.contains("ai generated")
                 || value_lower.contains("generated by")
-                || value_lower.contains("diffusion")
-            {
-                prompt_params_found = true;
-            }
+                || value_lower.contains("diffusion"))
+        {
+            prompt_params_found = true;
         }
 
         if !c2pa_found && (key_lower.contains("c2pa") || value_lower.contains("c2pa")) {
@@ -832,19 +820,6 @@ fn check_suspicious_fields(
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ──────────────────────────────────────────────────────────────────────────────
-
-static PHONE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b").expect("valid phone regex"));
-
-static EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").expect("valid email regex")
-});
-
-static NAME_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b").expect("valid name regex"));
-
-static VERSION_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[\w\s]+\d+\.\d+\b").expect("valid version regex"));
 
 fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
