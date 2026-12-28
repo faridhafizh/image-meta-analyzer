@@ -49,11 +49,49 @@ Additional capabilities:
 
 ## Installation
 
-### Prerequisites
+### Quick install (recommended, no Rust required)
 
-- Rust toolchain (stable, ≥ 1.80 recommended): <https://rustup.rs>
+The install wizard downloads the official prebuilt CLI from
+[GitHub Releases](https://github.com/faridhafizh/image-meta-analyzer/releases),
+verifies its SHA-256 checksum, installs it for the current user (no
+administrator rights), and runs a `--help` smoke test.
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/faridhafizh/image-meta-analyzer/master/installer/install.ps1 | iex
+```
+
+**Linux / macOS (bash):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/faridhafizh/image-meta-analyzer/master/installer/install.sh | bash
+```
+
+Default install locations (user-local, no sudo/admin):
+
+- Windows: `%LOCALAPPDATA%\Programs\ImageMetaAnalyzer` (added to user `PATH`)
+- Linux / macOS: `~/.local/bin` (add to `PATH` if your shell does not already include it)
+
+To install a specific version, download `install.ps1` / `install.sh` and run it
+with `-Version vX.Y.Z` (PowerShell) or `IMAGE_META_ANALYZER_VERSION=vX.Y.Z`
+(bash).
+
+### Native installers
+
+Each GitHub Release also includes:
+
+- **Windows:** `image-meta-analyzer-vX.Y.Z-windows-<arch>-setup.exe` (Inno Setup, per-user, adds to PATH, includes uninstaller)
+- **Linux:** `image-meta-analyzer-vX.Y.Z-linux-<arch>.deb` (`sudo dpkg -i ...`)
+- **macOS:** `image-meta-analyzer-vX.Y.Z-macos-<arch>.dmg` (contains the binary + install instructions)
+
+Native packages are currently unsigned/not notarized. Windows SmartScreen or
+macOS Gatekeeper may warn on first run; the script installer removes the macOS
+quarantine flag automatically, and the DMG includes the manual `xattr` step.
 
 ### Build from source
+
+Prerequisite: Rust toolchain (stable, ≥ 1.80 recommended): <https://rustup.rs>
 
 ```bash
 git clone https://github.com/faridhafizh/image-meta-analyzer.git
@@ -63,17 +101,23 @@ cargo build --release
 
 The binary will be at `target/release/image_meta_analyzer`.
 
-### Run without installing
+Run without installing:
 
 ```bash
 cargo run --release -- photo.jpg
 ```
 
-### Optional: install to your PATH
+Install to your `PATH` from source:
 
 ```bash
 cargo install --path .
 ```
+
+### Uninstall
+
+- **Windows (wizard / script):** delete `%LOCALAPPDATA%\Programs\ImageMetaAnalyzer` and remove it from the user `PATH` (Settings → System → About → Advanced system settings → Environment Variables). The `.exe` installer registers an uninstaller in Apps & Features.
+- **Linux / macOS (script):** `rm ~/.local/bin/image_meta_analyzer`
+- **Linux (.deb):** `sudo dpkg -r image-meta-analyzer`
 
 ### Terminal UI (TUI)
 

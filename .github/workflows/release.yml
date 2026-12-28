@@ -1,0 +1,174 @@
+name: Release
+
+# Builds the CLI for every supported OS/architecture, packages the wizard
+# installers (zip/.deb/.dmg/Inno Setup .exe), writes SHA256SUMS, and
+# publishes everything as a GitHub Release.
+#
+# - Push a tag like v1.0.0 -> builds + creates the GitHub Release.
+# - workflow_dispatch     -> builds only and stores workflow artifacts.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.os_label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            os_label: windows-x86_64
+            os_name: windows
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+          - os: windows-latest
+            os_label: windows-aarch64
+            os_name: windows
+            arch: aarch64
+            target: aarch64-pc-windows-msvc
+          - os: ubuntu-latest
+            os_label: linux-x86_64
+            os_name: linux
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+          - os: ubuntu-24.04-arm
+            os_label: linux-aarch64
+            os_name: linux
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+          - os: macos-latest
+            os_label: macos-x86_64
+            os_name: macos
+            arch: x86_64
+            target: x86_64-apple-darwin
+          - os: macos-latest
+            os_label: macos-aarch64
+            os_name: macos
+            arch: aarch64
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            semver="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"
+            echo "version=v${semver}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build CLI
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Stage binary
+        shell: bash
+        run: |
+          mkdir -p dist/staging
+          if [ "${{ matrix.os_name }}" = "windows" ]; then
+            cp "target/${{ matrix.target }}/release/image_meta_analyzer.exe" dist/staging/
+          else
+            cp "target/${{ matrix.target }}/release/image_meta_analyzer" dist/staging/
+          fi
+
+      - name: Package Windows zip
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          $asset = "image-meta-analyzer-${{ steps.version.outputs.version }}-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -Path "dist/staging/*" -DestinationPath "dist/$asset"
+
+      - name: Package Windows installer (Inno Setup)
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          $semver = "${{ steps.version.outputs.version }}" -replace '^v',''
+          & $iscc "/DMyAppVersion=$semver" "/DArch=${{ matrix.arch }}" "/DSourceDir=$PWD/dist/staging" "installer/windows/image-meta-analyzer.iss"
+
+      - name: Package Unix tarball
+        if: matrix.os_name != 'windows'
+        shell: bash
+        run: |
+          asset="image-meta-analyzer-${{ steps.version.outputs.version }}-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz"
+          tar -czf "dist/$asset" -C dist/staging image_meta_analyzer
+
+      - name: Package Linux .deb
+        if: matrix.os_name == 'linux'
+        shell: bash
+        run: |
+          chmod +x installer/linux/build-deb.sh
+          out="dist/image-meta-analyzer-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.deb"
+          semver="${{ steps.version.outputs.version }}"; semver="${semver#v}"
+          ./installer/linux/build-deb.sh "target/${{ matrix.target }}/release/image_meta_analyzer" "$semver" "${{ matrix.deb_arch }}" "$out"
+
+      - name: Package macOS .dmg
+        if: matrix.os_name == 'macos'
+        shell: bash
+        run: |
+          mkdir -p dist/dmg-staging
+          cp dist/staging/image_meta_analyzer dist/dmg-staging/
+          cp installer/macos/README-install.txt dist/dmg-staging/
+          cp LICENSE dist/dmg-staging/
+          dmg="dist/image-meta-analyzer-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg"
+          hdiutil create -volname "Image Meta Analyzer" -srcfolder dist/dmg-staging -ov -format UDZO "$dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os_label }}
+          path: dist/*
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib
+          root = pathlib.Path("dist")
+          lines = []
+          for path in sorted(root.iterdir()):
+              if path.is_file() and path.name != "SHA256SUMS":
+                  digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                  lines.append(f"{digest}  {path.name}")
+          (root / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
