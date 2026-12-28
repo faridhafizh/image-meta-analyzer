@@ -5,9 +5,23 @@ edition = "2021"
 description = "A security-focused image metadata analyzer"
 authors = ["Your Name"]
 
+[lib]
+name = "image_meta_analyzer"
+path = "src/lib.rs"
+
 [[bin]]
 name = "image_meta_analyzer"
 path = "src/main.rs"
+
+[[bin]]
+name = "image_meta_analyzer_tui"
+path = "src/bin/tui.rs"
+required-features = ["tui"]
+
+[[bin]]
+name = "image_meta_analyzer_gui"
+path = "src/bin/gui.rs"
+required-features = ["gui"]
 
 [dependencies]
 # EXIF parsing
@@ -35,6 +49,15 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # Optional local AI inference (pure-Rust ONNX, CPU only)
 tract-onnx = { version = "0.23", optional = true }
 
+# Optional terminal UI (feature `tui`)
+ratatui = { version = "0.30", optional = true }
+crossterm = { version = "0.29", optional = true }
+
+# Optional desktop GUI (feature `gui`)
+egui = { version = "0.38", optional = true }
+eframe = { version = "0.38", optional = true }
+rfd = { version = "0.18", optional = true }
+
 [dev-dependencies]
 # Tests encode fixture images; dev-dependencies do not enter the release binary.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp"] }
@@ -42,6 +65,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 [features]
 default = []
 ai = ["tract-onnx", "dep:image"]
+tui = ["dep:ratatui", "dep:crossterm"]
+gui = ["dep:egui", "dep:eframe", "dep:rfd"]
 
 [lints.clippy]
 unwrap_used = "deny"

@@ -1,22 +1,12 @@
-mod ai;
-mod analyzer;
-mod dimensions;
-mod format;
-mod hash;
-mod patterns;
-mod report;
-mod security;
-mod style;
-
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
 
 use clap::Parser;
+use image_meta_analyzer::style::StyleExt;
+use image_meta_analyzer::{ai, analyzer, report};
 use rayon::prelude::*;
-
-use style::StyleExt;
 
 /// Image Metadata Security Analyzer
 /// Extracts and audits EXIF/metadata from images for security and privacy risks.

@@ -75,6 +75,35 @@ cargo run --release -- photo.jpg
 cargo install --path .
 ```
 
+### Terminal UI (TUI)
+
+Interactive terminal frontend (read-only), built behind the `tui` feature:
+
+```bash
+cargo build --release --features tui
+./target/release/image_meta_analyzer_tui photo.jpg [more files...]
+```
+
+Keys: `Up`/`Down` (or `j`/`k`) select a file, `PgUp`/`PgDn` scroll details,
+`w` toggles warnings-only, `g` scrolls to top, `q`/`Esc` quits.
+
+### Desktop GUI
+
+Windowed frontend (read-only), built behind the `gui` feature:
+
+```bash
+cargo build --release --features gui
+./target/release/image_meta_analyzer_gui [files...]
+```
+
+Use "Add files..." (file picker) or type a path and press "Analyze path".
+The GUI only shows the AI Detection section when the binary was built with
+`--features ai` and started with `--ai`/`--ai-model`.
+
+Binary sizes (Windows, release, measured 2026-12-28 — see `OPTIMIZATION_PLAN.md`):
+default CLI ≈ 0.9 MB (943,104 bytes); `--features tui` ≈ 1.1 MB (1,114,624 bytes);
+`--features gui` ≈ 10.6 MB (11,154,944 bytes); `--features ai` ≈ 20.3 MB.
+
 ---
 
 ## Usage
@@ -256,16 +285,23 @@ convert photo.jpg -strip clean_photo.jpg
 ```
 image-meta-analyzer/
 ├── src/
-│   ├── main.rs        # CLI entry point, parallel batch, AI startup
+│   ├── lib.rs         # Shared library API used by CLI, TUI, and GUI
+│   ├── main.rs        # Thin CLI entry point (args, batch, output)
+│   ├── bin/
+│   │   ├── tui.rs     # TUI entry point (feature `tui`)
+│   │   └── gui.rs     # GUI entry point (feature `gui`)
+│   ├── tui/mod.rs     # Read-only ratatui terminal UI
+│   ├── gui/mod.rs     # Read-only egui desktop UI
 │   ├── analyzer.rs    # Single-open analysis pipeline (hash, dims, EXIF, PNG text)
 │   ├── security.rs    # Risk findings (GPS, PII, AI metadata/pixel checks)
 │   ├── ai.rs          # Local ONNX AI-generated classifier (feature `ai`)
 │   ├── hash.rs        # Streaming SHA-256/MD5
-│   ├── report.rs      # Text report rendering
+│   ├── report.rs      # Text report rendering (CLI)
 │   ├── dimensions.rs  # Header-only dimension/color parsing (no decoders)
 │   ├── patterns.rs    # Hand-written PII/version scanners
 │   ├── format.rs      # Hex, size, and timestamp formatting/parsing
 │   └── style.rs       # ANSI terminal styling (NO_COLOR/TTY aware)
+├── Makefile           # `make check` runs fmt + clippy + tests (all features)
 ├── Cargo.toml         # Package manifest & dependencies
 ├── Cargo.lock         # Locked dependency versions
 ├── LICENSE            # MIT license
@@ -286,6 +322,8 @@ Build artifacts are generated in `target/` by Cargo.
 | `sha2` / `md-5`        | File integrity hashing                     |
 | `rayon`                | Parallel batch analysis                    |
 | `image` + `tract-onnx` (optional, `--features ai`) | Pixel decoding and pure-Rust CPU ONNX inference for the local AI classifier |
+| `ratatui` + `crossterm` (optional, `--features tui`) | Terminal UI frontend |
+| `egui` + `eframe` + `rfd` (optional, `--features gui`) | Desktop GUI frontend and native file picker |
 
 Small utilities are implemented in-tree instead of pulling crates: ANSI
 terminal styling (`src/style.rs`), hex/size/timestamp formatting
@@ -296,8 +334,13 @@ decoders; the `image` crate is only compiled with `--features ai`.
 
 The release profile is tuned for speed and size (`opt-level = 3`, fat LTO,
 `codegen-units = 1`, `panic = "abort"`, `strip = true`). The default build
-(without `--features ai`) contains no inference or decoder code; the `ai`
-feature adds `tract-onnx` and yields a larger binary with CPU AI classification.
+contains no inference, decoder, TUI, or GUI code. The `ai`, `tui`, and `gui`
+features are independent and each adds one optional frontend/inference stack
+to its own binary (`required-features` in `Cargo.toml`).
+
+Quality gates (also enforced in CI): `make check` runs `cargo fmt --check`,
+clippy with `-D warnings`, and `cargo test` for the default build plus the
+`tui`, `gui`, and `ai` feature combinations.
 
 ---
 
