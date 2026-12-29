@@ -347,11 +347,7 @@ fn draw(frame: &mut Frame, app: &TuiApp) {
 
     let header = Paragraph::new("MADANY  (TUI)")
         .style(Style::default().add_modifier(Modifier::BOLD))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Madany "),
-        );
+        .block(Block::default().borders(Borders::ALL).title(" Madany "));
     frame.render_widget(header, header_area);
 
     let horizontal = Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)]);

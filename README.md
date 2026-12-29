@@ -119,17 +119,66 @@ cargo install --path .
 
 ### Uninstall
 
-- **Windows (wizard / script):** delete `%LOCALAPPDATA%\Programs\Madany` and remove it from the user `PATH` (Settings → System → About → Advanced system settings → Environment Variables). The `.exe` installer registers an uninstaller in Apps & Features.
-- **Linux / macOS (script):** `rm ~/.local/bin/madany`
+```bash
+madany uninstall
+```
+
+This removes the `madany` binary installed by the script/wizard, its local
+config/cache (`%LOCALAPPDATA%\Madany` / `~/.config/madany`), and the user PATH
+entry on Windows. For other install methods:
+
+- **Windows (Inno Setup .exe):** also available via Apps & Features, or run `madany uninstall`.
+- **Linux / macOS (script, manual):** `rm ~/.local/bin/madany` (or just `madany uninstall`)
 - **Linux (.deb):** `sudo dpkg -r madany`
+- **From source (`cargo`):** `cargo uninstall madany`
+
+### Updating
+
+Prebuilt releases can update themselves from GitHub Releases — no reinstall
+needed:
+
+```bash
+madany update            # check, show release notes, ask, then install
+madany update --check    # only check and report the latest version
+madany update --yes      # install without prompting (scripts/CI)
+madany update --version v1.2.0   # install a specific release tag
+madany update --prerelease       # allow prerelease versions
+madany update --rollback         # restore the previous binary (.bak)
+```
+
+The download is verified against the release's `SHA256SUMS` before anything
+on disk changes, the previous binary is kept as `madany.exe.bak` /
+`madany.bak`, and the new binary must pass a `--version` smoke test or the
+old one is restored automatically. Binaries built from source
+(`target/…` or `~/.cargo/bin`) are detected and refused — update those with
+`git pull --ff-only && cargo install --path . --force`. Builds compiled
+without the `update` Cargo feature print the installer commands above
+instead. During normal analysis Madany also checks for a new release at
+most once per 24 hours and prints a one-line notice to stderr (never to
+`--json` output); set `MADANY_NO_UPDATE_CHECK=1` to disable it. A file
+literally named `update` is still analyzed when passed as `./update`.
+
+### Interactive CLI (default)
+
+Run `madany` with no arguments in a terminal to start an interactive prompt:
+type (or drag & drop) an image path, get the report, then analyze another file.
+Type `q` to quit. When arguments/files are provided, `madany` stays fully
+non-interactive (script/CI friendly), exactly as before.
+
+```bash
+madany
+# madany> image path: photo.jpg
+```
 
 ### Terminal UI (TUI)
 
-Interactive terminal frontend (read-only), built behind the `tui` feature:
+Interactive terminal frontend (read-only), built behind the `tui` feature.
+Prebuilt releases include it; for source builds enable `tui`:
 
 ```bash
-cargo build --release --features tui
-./target/release/madany_tui photo.jpg [more files...]
+madany --tui [photo.jpg ...]          # in a full/prebuilt build
+cargo build --release --features tui  # source build
+./target/release/madany_tui photo.jpg [more files...]   # compat alias
 ```
 
 Keys: `Up`/`Down` (or `j`/`k`) select a file, `PgUp`/`PgDn` scroll details,
@@ -137,11 +186,13 @@ Keys: `Up`/`Down` (or `j`/`k`) select a file, `PgUp`/`PgDn` scroll details,
 
 ### Desktop GUI
 
-Windowed frontend (read-only), built behind the `gui` feature:
+Windowed frontend (read-only), built behind the `gui` feature.
+Prebuilt releases include it; for source builds enable `gui`:
 
 ```bash
-cargo build --release --features gui
-./target/release/madany_gui [files...]
+madany --gui [files...]               # in a full/prebuilt build
+cargo build --release --features gui  # source build
+./target/release/madany_gui [files...]                  # compat alias
 ```
 
 Use "Add files..." (file picker) or type a path and press "Analyze path".

@@ -17,6 +17,7 @@ pub mod security;
 pub mod style;
 #[cfg(feature = "tui")]
 pub mod tui;
+pub mod update;
 
 pub use ai::{AiDetection, AiEngine};
 pub use analyzer::{

@@ -81,7 +81,9 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build CLI
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        # Full release: self-update + TUI + GUI in one `madany` binary.
+        # (`madany --tui/--gui`; default lean builds omit these features.)
+        run: cargo build --release --locked --features update,tui,gui --target ${{ matrix.target }}
 
       - name: Stage binary
         shell: bash
@@ -89,8 +91,19 @@ jobs:
           mkdir -p dist/staging
           if [ "${{ matrix.os_name }}" = "windows" ]; then
             cp "target/${{ matrix.target }}/release/madany.exe" dist/staging/
+            # Compat aliases (the main binary also supports --tui/--gui).
+            for bin in madany_tui.exe madany_gui.exe; do
+              if [ -f "target/${{ matrix.target }}/release/$bin" ]; then
+                cp "target/${{ matrix.target }}/release/$bin" dist/staging/
+              fi
+            done
           else
             cp "target/${{ matrix.target }}/release/madany" dist/staging/
+            for bin in madany_tui madany_gui; do
+              if [ -f "target/${{ matrix.target }}/release/$bin" ]; then
+                cp "target/${{ matrix.target }}/release/$bin" dist/staging/
+              fi
+            done
           fi
 
       - name: Package Windows zip
