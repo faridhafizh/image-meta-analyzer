@@ -454,11 +454,11 @@ pub fn run(config: GuiConfig) -> Result<(), Box<dyn std::error::Error + Send + S
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 750.0])
-            .with_title("Image Metadata Security Analyzer"),
+            .with_title("Madany — Image Metadata Security Analyzer"),
         ..Default::default()
     };
     Ok(eframe::run_native(
-        "Image Metadata Security Analyzer",
+        "Madany — Image Metadata Security Analyzer",
         options,
         Box::new(|creation_context| {
             creation_context.egui_ctx.set_visuals(egui::Visuals::dark());

@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Wizard installer for Image Metadata Security Analyzer (Linux/macOS, CLI).
+# Wizard installer for Madany — Image Metadata Security Analyzer (Linux/macOS, CLI).
 #
 # Downloads the official prebuilt release asset for this OS/architecture
 # from GitHub Releases, verifies its SHA-256 checksum against SHA256SUMS,
-# installs image_meta_analyzer into ~/.local/bin (no sudo required),
+# installs madany into ~/.local/bin (no sudo required),
 # removes the macOS quarantine flag when present, and verifies the
 # installation by running --help.
 #
 # Environment overrides:
-#   IMAGE_META_ANALYZER_VERSION            release tag, e.g. v1.0.0 (default: latest)
-#   IMAGE_META_ANALYZER_RELEASE_BASE_URL   release base URL (forks/mirrors/tests)
-#   IMAGE_META_ANALYZER_LOCAL_ASSET        local .tar.gz asset (offline/test mode)
-#   IMAGE_META_ANALYZER_LOCAL_SHA256SUMS   checksum file for local mode
-#   IMAGE_META_ANALYZER_INSTALL_DIR        install dir (default: ~/.local/bin)
+#   MADANY_VERSION            release tag, e.g. v1.0.0 (default: latest)
+#   MADANY_RELEASE_BASE_URL   release base URL (forks/mirrors/tests)
+#   MADANY_LOCAL_ASSET        local .tar.gz asset (offline/test mode)
+#   MADANY_LOCAL_SHA256SUMS   checksum file for local mode
+#   MADANY_INSTALL_DIR        install dir (default: ~/.local/bin)
 set -euo pipefail
 
-REPO="faridhafizh/image-meta-analyzer"
-RELEASE_BASE_URL="${IMAGE_META_ANALYZER_RELEASE_BASE_URL:-https://github.com/${REPO}/releases}"
-INSTALL_DIR="${IMAGE_META_ANALYZER_INSTALL_DIR:-${HOME}/.local/bin}"
+REPO="faridhafizh/madany"
+RELEASE_BASE_URL="${MADANY_RELEASE_BASE_URL:-https://github.com/${REPO}/releases}"
+INSTALL_DIR="${MADANY_INSTALL_DIR:-${HOME}/.local/bin}"
 
 fail() {
     echo "Error: $*" >&2
@@ -86,27 +86,27 @@ main() {
     WORK_DIR="$(mktemp -d)"
     work_dir="$WORK_DIR"
 
-    if [ -n "${IMAGE_META_ANALYZER_LOCAL_ASSET:-}" ]; then
-        asset_path="${IMAGE_META_ANALYZER_LOCAL_ASSET}"
+    if [ -n "${MADANY_LOCAL_ASSET:-}" ]; then
+        asset_path="${MADANY_LOCAL_ASSET}"
         asset_name="$(basename "$asset_path")"
         [ -f "$asset_path" ] || fail "Local asset not found: ${asset_path}"
-        if [ -n "${IMAGE_META_ANALYZER_LOCAL_SHA256SUMS:-}" ]; then
-            verify_checksum "$asset_path" "$IMAGE_META_ANALYZER_LOCAL_SHA256SUMS" "$asset_name"
+        if [ -n "${MADANY_LOCAL_SHA256SUMS:-}" ]; then
+            verify_checksum "$asset_path" "$MADANY_LOCAL_SHA256SUMS" "$asset_name"
         else
             echo "Warning: no checksum file supplied; skipping SHA-256 verification." >&2
         fi
     else
-        version="${IMAGE_META_ANALYZER_VERSION:-}"
+        version="${MADANY_VERSION:-}"
         if [ -z "$version" ]; then
             echo "Looking up the latest release..."
             local api_url="https://api.github.com/repos/${REPO}/releases/latest"
             version="$(download_to_stdout "$api_url" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
             [ -n "$version" ] || fail "Could not determine the latest release tag."
         fi
-        asset_name="image-meta-analyzer-${version}-${os}-${arch}.tar.gz"
+        asset_name="madany-${version}-${os}-${arch}.tar.gz"
         asset_path="${work_dir}/${asset_name}"
         checksum_path="${work_dir}/SHA256SUMS"
-        echo "Installing Image Metadata Security Analyzer ${version} (${os}-${arch})..."
+        echo "Installing Madany ${version} (${os}-${arch})..."
         download "${RELEASE_BASE_URL}/download/${version}/${asset_name}" "$asset_path"
         download "${RELEASE_BASE_URL}/download/${version}/SHA256SUMS" "$checksum_path"
         verify_checksum "$asset_path" "$checksum_path" "$asset_name"
@@ -115,23 +115,23 @@ main() {
     mkdir -p "$work_dir/extract"
     tar -xzf "$asset_path" -C "$work_dir/extract"
     local binary
-    binary="$(find "$work_dir/extract" -name 'image_meta_analyzer' -type f | head -n 1)"
-    [ -n "$binary" ] || fail "image_meta_analyzer not found inside the downloaded archive."
+    binary="$(find "$work_dir/extract" -name 'madany' -type f | head -n 1)"
+    [ -n "$binary" ] || fail "madany not found inside the downloaded archive."
 
     mkdir -p "$INSTALL_DIR"
-    install -m 0755 "$binary" "${INSTALL_DIR}/image_meta_analyzer"
+    install -m 0755 "$binary" "${INSTALL_DIR}/madany"
     if [ "$os" = "macos" ] && command -v xattr >/dev/null 2>&1; then
-        xattr -dr com.apple.quarantine "${INSTALL_DIR}/image_meta_analyzer" 2>/dev/null || true
+        xattr -dr com.apple.quarantine "${INSTALL_DIR}/madany" 2>/dev/null || true
     fi
-    echo "Installed: ${INSTALL_DIR}/image_meta_analyzer"
+    echo "Installed: ${INSTALL_DIR}/madany"
 
-    "${INSTALL_DIR}/image_meta_analyzer" --help >/dev/null \
+    "${INSTALL_DIR}/madany" --help >/dev/null \
         || fail "Installed binary failed its --help smoke test."
     echo ""
     echo "Installation complete."
     case ":${PATH}:" in
         *":${INSTALL_DIR}:"*)
-            echo "Run it with: image_meta_analyzer --help"
+            echo "Run it with: madany --help"
             ;;
         *)
             echo "${INSTALL_DIR} is not on your PATH yet. Add it with:"
@@ -143,12 +143,12 @@ main() {
             ;;
     esac
     echo ""
-    echo "To uninstall: rm \"${INSTALL_DIR}/image_meta_analyzer\""
+    echo "To uninstall: rm \"${INSTALL_DIR}/madany\""
 }
 
 download_to_stdout() {
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL -H "User-Agent: image-meta-analyzer-installer" "$1"
+        curl -fsSL -H "User-Agent: madany-installer" "$1"
     elif command -v wget >/dev/null 2>&1; then
         wget -q -O - "$1"
     else

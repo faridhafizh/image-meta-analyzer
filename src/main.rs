@@ -4,11 +4,11 @@ use std::process;
 use std::sync::Arc;
 
 use clap::Parser;
-use image_meta_analyzer::style::StyleExt;
-use image_meta_analyzer::{ai, analyzer, report};
+use madany::style::StyleExt;
+use madany::{ai, analyzer, report};
 use rayon::prelude::*;
 
-/// Image Metadata Security Analyzer
+/// Madany — Image Metadata Security Analyzer
 /// Extracts and audits EXIF/metadata from images for security and privacy risks.
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -43,7 +43,7 @@ struct Args {
     ai: bool,
 
     /// Path to the ONNX AI-detector model (implies --ai). Defaults to
-    /// $IMAGE_META_AI_MODEL or ./ai-detector.onnx when omitted.
+    /// $MADANY_AI_MODEL or ./ai-detector.onnx when omitted.
     #[arg(long, value_name = "PATH")]
     ai_model: Option<PathBuf>,
 
@@ -226,7 +226,8 @@ fn print_banner() {
         "{}",
         r#"
 ╔══════════════════════════════════════════════════════════╗
-║        IMAGE METADATA SECURITY ANALYZER  v1.0.0         ║
+║                      MADANY  v1.0.0                      ║
+║             Image Metadata Security Analyzer             ║
 ║          Detect privacy leaks hidden in images           ║
 ╚══════════════════════════════════════════════════════════╝"#
             .cyan()

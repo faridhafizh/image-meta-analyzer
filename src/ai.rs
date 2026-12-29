@@ -51,9 +51,9 @@ impl AiDetection {
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Default model location when `--ai` is given without `--ai-model`:
-/// `$IMAGE_META_AI_MODEL`, else `./ai-detector.onnx`.
+/// `$MADANY_AI_MODEL`, else `./ai-detector.onnx`.
 pub fn default_model_path() -> PathBuf {
-    if let Ok(p) = std::env::var("IMAGE_META_AI_MODEL") {
+    if let Ok(p) = std::env::var("MADANY_AI_MODEL") {
         if !p.trim().is_empty() {
             return PathBuf::from(p);
         }
@@ -154,7 +154,7 @@ impl AiEngine {
 
         if !model_path.exists() {
             return Err(err(&format!(
-                "AI model file not found: {} (pass --ai-model <path> or set IMAGE_META_AI_MODEL)",
+                "AI model file not found: {} (pass --ai-model <path> or set MADANY_AI_MODEL)",
                 model_path.display()
             )));
         }

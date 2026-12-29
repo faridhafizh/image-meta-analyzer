@@ -1,10 +1,10 @@
-; Inno Setup script for Image Metadata Security Analyzer (Windows, CLI).
+; Inno Setup script for Madany - Image Metadata Security Analyzer (Windows, CLI).
 ; Per-user install (no administrator rights), adds the install folder to
 ; the user PATH, and registers a standard uninstaller.
 ;
 ; Build in CI with:
-;   iscc /DMyAppVersion=1.0.0 /DArch=x86_64 /DSourceDir=<staging dir> installer\windows\image-meta-analyzer.iss
-; The staging dir must contain image_meta_analyzer.exe.
+;   iscc /DMyAppVersion=1.0.0 /DArch=x86_64 /DSourceDir=<staging dir> installer\windows\madany.iss
+; The staging dir must contain madany.exe.
 
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
@@ -16,10 +16,10 @@
   #define SourceDir "dist\staging"
 #endif
 
-#define MyAppName "Image Metadata Security Analyzer"
-#define MyAppExeName "image_meta_analyzer.exe"
-#define MyAppPublisher "image-meta-analyzer contributors"
-#define MyAppURL "https://github.com/faridhafizh/image-meta-analyzer"
+#define MyAppName "Madany - Image Metadata Security Analyzer"
+#define MyAppExeName "madany.exe"
+#define MyAppPublisher "madany contributors"
+#define MyAppURL "https://github.com/faridhafizh/madany"
 
 [Setup]
 AppId={{8E4BC7D2-5F1A-4C3E-9B2D-7A6E5C4D3B2A}
@@ -29,12 +29,12 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}/releases
-DefaultDirName={localappdata}\Programs\ImageMetaAnalyzer
+DefaultDirName={localappdata}\Programs\Madany
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
-OutputBaseFilename=image-meta-analyzer-v{#MyAppVersion}-windows-{#Arch}-setup
+OutputBaseFilename=madany-v{#MyAppVersion}-windows-{#Arch}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

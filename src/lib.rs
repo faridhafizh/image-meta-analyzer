@@ -1,4 +1,4 @@
-//! Shared analysis library for the Image Metadata Security Analyzer.
+//! Shared analysis library for Madany.
 //!
 //! The CLI (`src/main.rs`), TUI (`src/tui`), and GUI (`src/gui`) frontends
 //! all consume this crate. Analysis entry points are re-exported at the

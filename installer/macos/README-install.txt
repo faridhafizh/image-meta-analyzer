@@ -1,8 +1,8 @@
-Image Metadata Security Analyzer — macOS installation
+Madany — Image Metadata Security Analyzer — macOS installation
 =====================================================
 
 This disk image contains a single command-line binary
-(image_meta_analyzer) plus this file. It is not code-signed or
+(madany) plus this file. It is not code-signed or
 notarized, so macOS Gatekeeper will warn on first use (see below).
 
 Install (recommended: user-local, no administrator password)
@@ -11,12 +11,12 @@ Install (recommended: user-local, no administrator password)
 2. Copy the binary into your user bin directory:
 
      mkdir -p ~/.local/bin
-     cp image_meta_analyzer ~/.local/bin/
-     chmod +x ~/.local/bin/image_meta_analyzer
+     cp madany ~/.local/bin/
+     chmod +x ~/.local/bin/madany
 
 3. Remove the quarantine flag that macOS attaches to downloads:
 
-     xattr -dr com.apple.quarantine ~/.local/bin/image_meta_analyzer
+     xattr -dr com.apple.quarantine ~/.local/bin/madany
 
 4. Make sure ~/.local/bin is on your PATH (once):
 
@@ -25,13 +25,13 @@ Install (recommended: user-local, no administrator password)
 
 5. Verify:
 
-     image_meta_analyzer --help
+     madany --help
 
 Alternative: skip all of the above with the install script from the
 repository root:
 
-     curl -fsSL https://raw.githubusercontent.com/faridhafizh/image-meta-analyzer/master/installer/install.sh | bash
+     curl -fsSL https://raw.githubusercontent.com/faridhafizh/madany/master/installer/install.sh | bash
 
 Uninstall
 ---------
-     rm ~/.local/bin/image_meta_analyzer
+     rm ~/.local/bin/madany

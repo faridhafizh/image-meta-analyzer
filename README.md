@@ -1,10 +1,14 @@
-# 🛡️ Image Metadata Security Analyzer
+<p align="center">
+  <img src="logo.png" alt="Madany logo" width="300">
+</p>
+
+# Madany — Image Metadata Security Analyzer
 
 [![Rust](https://img.shields.io/badge/Rust-2021_edition-orange?logo=rust)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CLI](https://img.shields.io/badge/type-CLI-lightgrey)](#usage)
 
-A high-performance command-line tool written in **Rust** that extracts and audits EXIF/metadata from image files and flags potential **privacy and security risks**: GPS location, device serial numbers, personal data, software fingerprints, and more.
+**Madany** is a high-performance command-line tool written in **Rust** that extracts and audits EXIF/metadata from image files and flags potential **privacy and security risks**: GPS location, device serial numbers, personal data, software fingerprints, and more.
 
 Every finding is assigned a severity from **Info → Low → Medium → High → Critical** together with a concrete remediation recommendation.
 
@@ -52,38 +56,38 @@ Additional capabilities:
 ### Quick install (recommended, no Rust required)
 
 The install wizard downloads the official prebuilt CLI from
-[GitHub Releases](https://github.com/faridhafizh/image-meta-analyzer/releases),
+[GitHub Releases](https://github.com/faridhafizh/madany/releases),
 verifies its SHA-256 checksum, installs it for the current user (no
 administrator rights), and runs a `--help` smoke test.
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/faridhafizh/image-meta-analyzer/master/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/faridhafizh/madany/master/installer/install.ps1 | iex
 ```
 
 **Linux / macOS (bash):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/faridhafizh/image-meta-analyzer/master/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/faridhafizh/madany/master/installer/install.sh | bash
 ```
 
 Default install locations (user-local, no sudo/admin):
 
-- Windows: `%LOCALAPPDATA%\Programs\ImageMetaAnalyzer` (added to user `PATH`)
+- Windows: `%LOCALAPPDATA%\Programs\Madany` (added to user `PATH`)
 - Linux / macOS: `~/.local/bin` (add to `PATH` if your shell does not already include it)
 
 To install a specific version, download `install.ps1` / `install.sh` and run it
-with `-Version vX.Y.Z` (PowerShell) or `IMAGE_META_ANALYZER_VERSION=vX.Y.Z`
+with `-Version vX.Y.Z` (PowerShell) or `MADANY_VERSION=vX.Y.Z`
 (bash).
 
 ### Native installers
 
 Each GitHub Release also includes:
 
-- **Windows:** `image-meta-analyzer-vX.Y.Z-windows-<arch>-setup.exe` (Inno Setup, per-user, adds to PATH, includes uninstaller)
-- **Linux:** `image-meta-analyzer-vX.Y.Z-linux-<arch>.deb` (`sudo dpkg -i ...`)
-- **macOS:** `image-meta-analyzer-vX.Y.Z-macos-<arch>.dmg` (contains the binary + install instructions)
+- **Windows:** `madany-vX.Y.Z-windows-<arch>-setup.exe` (Inno Setup, per-user, adds to PATH, includes uninstaller)
+- **Linux:** `madany-vX.Y.Z-linux-<arch>.deb` (`sudo dpkg -i ...`)
+- **macOS:** `madany-vX.Y.Z-macos-<arch>.dmg` (contains the binary + install instructions)
 
 Native packages are currently unsigned/not notarized. Windows SmartScreen or
 macOS Gatekeeper may warn on first run; the script installer removes the macOS
@@ -94,12 +98,12 @@ quarantine flag automatically, and the DMG includes the manual `xattr` step.
 Prerequisite: Rust toolchain (stable, ≥ 1.80 recommended): <https://rustup.rs>
 
 ```bash
-git clone https://github.com/faridhafizh/image-meta-analyzer.git
-cd image-meta-analyzer
+git clone https://github.com/faridhafizh/madany.git
+cd madany
 cargo build --release
 ```
 
-The binary will be at `target/release/image_meta_analyzer`.
+The binary will be at `target/release/madany`.
 
 Run without installing:
 
@@ -115,9 +119,9 @@ cargo install --path .
 
 ### Uninstall
 
-- **Windows (wizard / script):** delete `%LOCALAPPDATA%\Programs\ImageMetaAnalyzer` and remove it from the user `PATH` (Settings → System → About → Advanced system settings → Environment Variables). The `.exe` installer registers an uninstaller in Apps & Features.
-- **Linux / macOS (script):** `rm ~/.local/bin/image_meta_analyzer`
-- **Linux (.deb):** `sudo dpkg -r image-meta-analyzer`
+- **Windows (wizard / script):** delete `%LOCALAPPDATA%\Programs\Madany` and remove it from the user `PATH` (Settings → System → About → Advanced system settings → Environment Variables). The `.exe` installer registers an uninstaller in Apps & Features.
+- **Linux / macOS (script):** `rm ~/.local/bin/madany`
+- **Linux (.deb):** `sudo dpkg -r madany`
 
 ### Terminal UI (TUI)
 
@@ -125,7 +129,7 @@ Interactive terminal frontend (read-only), built behind the `tui` feature:
 
 ```bash
 cargo build --release --features tui
-./target/release/image_meta_analyzer_tui photo.jpg [more files...]
+./target/release/madany_tui photo.jpg [more files...]
 ```
 
 Keys: `Up`/`Down` (or `j`/`k`) select a file, `PgUp`/`PgDn` scroll details,
@@ -137,7 +141,7 @@ Windowed frontend (read-only), built behind the `gui` feature:
 
 ```bash
 cargo build --release --features gui
-./target/release/image_meta_analyzer_gui [files...]
+./target/release/madany_gui [files...]
 ```
 
 Use "Add files..." (file picker) or type a path and press "Analyze path".
@@ -153,31 +157,31 @@ default CLI ≈ 0.9 MB (943,104 bytes); `--features tui` ≈ 1.1 MB (1,114,624 b
 ## Usage
 
 ```
-image_meta_analyzer [OPTIONS] <FILES>...
+madany [OPTIONS] <FILES>...
 ```
 
 ### Analyze a single image
 
 ```bash
-./image_meta_analyzer photo.jpg
+./madany photo.jpg
 ```
 
 ### Analyze multiple images
 
 ```bash
-./image_meta_analyzer *.jpg *.png
+./madany *.jpg *.png
 ```
 
 ### Show only security warnings
 
 ```bash
-./image_meta_analyzer photo.jpg --warnings-only
+./madany photo.jpg --warnings-only
 ```
 
 ### Output as JSON
 
 ```bash
-./image_meta_analyzer photo.jpg --json
+./madany photo.jpg --json
 ```
 
 JSON output is a parseable array (the banner is suppressed). Each report includes a `findings_summary` object with `total`, `by_severity`, and `by_category` counts.
@@ -185,19 +189,19 @@ JSON output is a parseable array (the banner is suppressed). Each report include
 ### Save JSON report to file
 
 ```bash
-./image_meta_analyzer photo.jpg --json --output report.json
+./madany photo.jpg --json --output report.json
 ```
 
 ### Verbose mode (dumps all raw EXIF tags)
 
 ```bash
-./image_meta_analyzer photo.jpg --verbose
+./madany photo.jpg --verbose
 ```
 
 ### Full help
 
 ```bash
-./image_meta_analyzer --help
+./madany --help
 ```
 
 ### Parallel batch analysis
@@ -205,7 +209,7 @@ JSON output is a parseable array (the banner is suppressed). Each report include
 Files are analyzed in parallel (bounded by `--jobs`; default is one worker per CPU core). Output order always matches the order files were given on the command line.
 
 ```bash
-./image_meta_analyzer *.jpg --jobs 4
+./madany *.jpg --jobs 4
 ```
 
 ### Local AI detection (optional, CPU only)
@@ -216,14 +220,14 @@ Build with the `ai` feature, then supply your own model file:
 
 ```bash
 cargo build --release --features ai
-./image_meta_analyzer photo.png --ai --ai-model ./ai-detector.onnx
+./madany photo.png --ai --ai-model ./ai-detector.onnx
 ```
 
 **Model contract (v1):** the model takes a float32 NCHW tensor `[1, 3, H, W]` (RGB, ImageNet mean/std normalization: mean `[0.485, 0.456, 0.406]`, std `[0.229, 0.224, 0.225]`) at its declared spatial size (224×224 if dynamic), and returns either `[1, 2]` logits/probabilities (index 1 = AI-generated, index 0 = real) or `[1, 1]` for AI-generated. Any compatible `.onnx` works; choose one whose license and accuracy you have verified for your use case.
 
 Notes:
 
-- `--ai-model` implies `--ai`; without either, the model path defaults to `$IMAGE_META_AI_MODEL`, then `./ai-detector.onnx`.
+- `--ai-model` implies `--ai`; without either, the model path defaults to `$MADANY_AI_MODEL`, then `./ai-detector.onnx`.
 - A missing/invalid model is a hard error (exit 1) before any file is processed.
 - Results appear as an `ai_detection` JSON object and an **AI Detection** report section. Above `--ai-threshold` (default `0.5`) an Info-severity `AI-005` finding is added. It never changes the risk score or level: classifier output is statistical, not proof of origin.
 - With `--ai`, `--features ai` also enables full pixel decoding for classification; without it, the default build stays lean (no inference code linked).
@@ -247,7 +251,8 @@ Notes:
 
 ```
 ╔══════════════════════════════════════════════════════════╗
-║        IMAGE METADATA SECURITY ANALYZER  v1.0.0         ║
+║                      MADANY  v1.0.0                      ║
+║             Image Metadata Security Analyzer             ║
 ║          Detect privacy leaks hidden in images           ║
 ╚══════════════════════════════════════════════════════════╝
 
@@ -327,7 +332,7 @@ convert photo.jpg -strip clean_photo.jpg
 ## Project Structure
 
 ```
-image-meta-analyzer/
+madany/
 ├── src/
 │   ├── lib.rs         # Shared library API used by CLI, TUI, and GUI
 │   ├── main.rs        # Thin CLI entry point (args, batch, output)
@@ -349,6 +354,7 @@ image-meta-analyzer/
 ├── Cargo.toml         # Package manifest & dependencies
 ├── Cargo.lock         # Locked dependency versions
 ├── LICENSE            # MIT license
+├── logo.png           # Madany logo (shown above)
 └── README.md
 ```
 

@@ -1,25 +1,25 @@
 [package]
-name = "image_meta_analyzer"
+name = "madany"
 version = "1.0.0"
 edition = "2021"
-description = "A security-focused image metadata analyzer"
+description = "Madany: a security-focused image metadata analyzer"
 authors = ["Your Name"]
 
 [lib]
-name = "image_meta_analyzer"
+name = "madany"
 path = "src/lib.rs"
 
 [[bin]]
-name = "image_meta_analyzer"
+name = "madany"
 path = "src/main.rs"
 
 [[bin]]
-name = "image_meta_analyzer_tui"
+name = "madany_tui"
 path = "src/bin/tui.rs"
 required-features = ["tui"]
 
 [[bin]]
-name = "image_meta_analyzer_gui"
+name = "madany_gui"
 path = "src/bin/gui.rs"
 required-features = ["gui"]
 

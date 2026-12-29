@@ -8,11 +8,11 @@ use std::process;
 use std::sync::Arc;
 
 use clap::Parser;
-use image_meta_analyzer::style::StyleExt;
-use image_meta_analyzer::tui::{self, Entry};
+use madany::style::StyleExt;
+use madany::tui::{self, Entry};
 use rayon::prelude::*;
 
-/// Image Metadata Security Analyzer (TUI)
+/// Madany — Image Metadata Security Analyzer (TUI)
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
@@ -60,12 +60,12 @@ fn analyze_entries(args: &Args) -> Vec<Entry> {
         process::exit(2);
     }
 
-    let ai_engine: Option<Arc<image_meta_analyzer::AiEngine>> = if ai {
+    let ai_engine: Option<Arc<madany::AiEngine>> = if ai {
         let model_path = args
             .ai_model
             .clone()
-            .unwrap_or_else(image_meta_analyzer::ai::default_model_path);
-        match image_meta_analyzer::AiEngine::load(&model_path) {
+            .unwrap_or_else(madany::ai::default_model_path);
+        match madany::AiEngine::load(&model_path) {
             Ok(engine) => Some(Arc::new(engine)),
             Err(error) => {
                 eprintln!(
@@ -88,7 +88,7 @@ fn analyze_entries(args: &Args) -> Vec<Entry> {
     });
 
     let analyze_one = |path: &std::path::Path| {
-        image_meta_analyzer::analyze_image(path, args.verbose, ai_engine.as_deref(), ai_threshold)
+        madany::analyze_image(path, args.verbose, ai_engine.as_deref(), ai_threshold)
             .map(|report| Entry::Report(Box::new(report)))
             .unwrap_or_else(|error| Entry::Error(format!("{}: {error}", path.display())))
     };

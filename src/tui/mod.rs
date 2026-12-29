@@ -345,12 +345,12 @@ fn draw(frame: &mut Frame, app: &TuiApp) {
     ]);
     let [header_area, body_area, footer_area] = vertical.areas(frame.area());
 
-    let header = Paragraph::new("IMAGE METADATA SECURITY ANALYZER  (TUI)")
+    let header = Paragraph::new("MADANY  (TUI)")
         .style(Style::default().add_modifier(Modifier::BOLD))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" image-meta-analyzer "),
+                .title(" Madany "),
         );
     frame.render_widget(header, header_area);
 

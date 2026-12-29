@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds a .deb package for Image Metadata Security Analyzer (CLI) from a
+# Builds a .deb package for Madany — Image Metadata Security Analyzer (CLI) from a
 # prebuilt binary. Used by the release workflow on Ubuntu runners.
 #
 # Usage: build-deb.sh <binary> <version-without-v> <deb-arch> <output.deb>
-# Example: build-deb.sh target/release/image_meta_analyzer 1.0.0 amd64 dist/image-meta-analyzer_1.0.0_amd64.deb
+# Example: build-deb.sh target/release/madany 1.0.0 amd64 dist/madany_1.0.0_amd64.deb
 set -euo pipefail
 
 BINARY="${1:?usage: build-deb.sh <binary> <version> <deb-arch> <output.deb>}"
@@ -24,26 +24,26 @@ trap 'rm -rf "$STAGING"' EXIT
 
 mkdir -p "${STAGING}/DEBIAN" \
          "${STAGING}/usr/bin" \
-         "${STAGING}/usr/share/doc/image-meta-analyzer"
+         "${STAGING}/usr/share/doc/madany"
 
 cat > "${STAGING}/DEBIAN/control" <<EOF
-Package: image-meta-analyzer
+Package: madany
 Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
-Maintainer: image-meta-analyzer contributors
-Description: Image Metadata Security Analyzer
+Maintainer: madany contributors
+Description: Madany — Image Metadata Security Analyzer
  A security-focused CLI tool that extracts and audits EXIF/metadata
  from image files and flags potential privacy and security risks.
 Installed-Size: 1024
-Homepage: https://github.com/faridhafizh/image-meta-analyzer
+Homepage: https://github.com/faridhafizh/madany
 EOF
 
-install -m 0755 "$BINARY" "${STAGING}/usr/bin/image_meta_analyzer"
-cp "${REPO_ROOT}/LICENSE" "${STAGING}/usr/share/doc/image-meta-analyzer/copyright" 2>/dev/null || true
-cp "${REPO_ROOT}/README.md" "${STAGING}/usr/share/doc/image-meta-analyzer/README.md" 2>/dev/null || true
-gzip -n -9 "${STAGING}/usr/share/doc/image-meta-analyzer/README.md" 2>/dev/null || true
+install -m 0755 "$BINARY" "${STAGING}/usr/bin/madany"
+cp "${REPO_ROOT}/LICENSE" "${STAGING}/usr/share/doc/madany/copyright" 2>/dev/null || true
+cp "${REPO_ROOT}/README.md" "${STAGING}/usr/share/doc/madany/README.md" 2>/dev/null || true
+gzip -n -9 "${STAGING}/usr/share/doc/madany/README.md" 2>/dev/null || true
 
 mkdir -p "$(dirname "$OUTPUT")"
 if command -v dpkg-deb >/dev/null 2>&1; then

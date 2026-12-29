@@ -9,10 +9,10 @@ use std::process;
 use std::sync::Arc;
 
 use clap::Parser;
-use image_meta_analyzer::gui::{self, GuiConfig};
-use image_meta_analyzer::style::StyleExt;
+use madany::gui::{self, GuiConfig};
+use madany::style::StyleExt;
 
-/// Image Metadata Security Analyzer (GUI)
+/// Madany — Image Metadata Security Analyzer (GUI)
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
@@ -49,12 +49,12 @@ fn main() {
     }
 
     let wants_ai = args.ai || args.ai_model.is_some();
-    let ai_engine: Option<Arc<image_meta_analyzer::AiEngine>> = if wants_ai {
+    let ai_engine: Option<Arc<madany::AiEngine>> = if wants_ai {
         let model_path = args
             .ai_model
             .clone()
-            .unwrap_or_else(image_meta_analyzer::ai::default_model_path);
-        match image_meta_analyzer::AiEngine::load(&model_path) {
+            .unwrap_or_else(madany::ai::default_model_path);
+        match madany::AiEngine::load(&model_path) {
             Ok(engine) => Some(Arc::new(engine)),
             Err(error) => {
                 eprintln!(

@@ -88,16 +88,16 @@ jobs:
         run: |
           mkdir -p dist/staging
           if [ "${{ matrix.os_name }}" = "windows" ]; then
-            cp "target/${{ matrix.target }}/release/image_meta_analyzer.exe" dist/staging/
+            cp "target/${{ matrix.target }}/release/madany.exe" dist/staging/
           else
-            cp "target/${{ matrix.target }}/release/image_meta_analyzer" dist/staging/
+            cp "target/${{ matrix.target }}/release/madany" dist/staging/
           fi
 
       - name: Package Windows zip
         if: matrix.os_name == 'windows'
         shell: pwsh
         run: |
-          $asset = "image-meta-analyzer-${{ steps.version.outputs.version }}-windows-${{ matrix.arch }}.zip"
+          $asset = "madany-${{ steps.version.outputs.version }}-windows-${{ matrix.arch }}.zip"
           Compress-Archive -Path "dist/staging/*" -DestinationPath "dist/$asset"
 
       - name: Package Windows installer (Inno Setup)
@@ -108,34 +108,34 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           $semver = "${{ steps.version.outputs.version }}" -replace '^v',''
-          & $iscc "/DMyAppVersion=$semver" "/DArch=${{ matrix.arch }}" "/DSourceDir=$PWD/dist/staging" "installer/windows/image-meta-analyzer.iss"
+          & $iscc "/DMyAppVersion=$semver" "/DArch=${{ matrix.arch }}" "/DSourceDir=$PWD/dist/staging" "installer/windows/madany.iss"
 
       - name: Package Unix tarball
         if: matrix.os_name != 'windows'
         shell: bash
         run: |
-          asset="image-meta-analyzer-${{ steps.version.outputs.version }}-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz"
-          tar -czf "dist/$asset" -C dist/staging image_meta_analyzer
+          asset="madany-${{ steps.version.outputs.version }}-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz"
+          tar -czf "dist/$asset" -C dist/staging madany
 
       - name: Package Linux .deb
         if: matrix.os_name == 'linux'
         shell: bash
         run: |
           chmod +x installer/linux/build-deb.sh
-          out="dist/image-meta-analyzer-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.deb"
+          out="dist/madany-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.deb"
           semver="${{ steps.version.outputs.version }}"; semver="${semver#v}"
-          ./installer/linux/build-deb.sh "target/${{ matrix.target }}/release/image_meta_analyzer" "$semver" "${{ matrix.deb_arch }}" "$out"
+          ./installer/linux/build-deb.sh "target/${{ matrix.target }}/release/madany" "$semver" "${{ matrix.deb_arch }}" "$out"
 
       - name: Package macOS .dmg
         if: matrix.os_name == 'macos'
         shell: bash
         run: |
           mkdir -p dist/dmg-staging
-          cp dist/staging/image_meta_analyzer dist/dmg-staging/
+          cp dist/staging/madany dist/dmg-staging/
           cp installer/macos/README-install.txt dist/dmg-staging/
           cp LICENSE dist/dmg-staging/
-          dmg="dist/image-meta-analyzer-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg"
-          hdiutil create -volname "Image Meta Analyzer" -srcfolder dist/dmg-staging -ov -format UDZO "$dmg"
+          dmg="dist/madany-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg"
+          hdiutil create -volname "Madany" -srcfolder dist/dmg-staging -ov -format UDZO "$dmg"
 
       - uses: actions/upload-artifact@v4
         with:

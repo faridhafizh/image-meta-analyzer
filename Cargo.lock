@@ -2105,26 +2105,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "image_meta_analyzer"
-version = "1.0.0"
-dependencies = [
- "clap",
- "crossterm",
- "eframe",
- "egui",
- "image",
- "kamadak-exif",
- "md-5",
- "ratatui",
- "rayon",
- "rfd",
- "serde",
- "serde_json",
- "sha2",
- "tract-onnx",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2443,6 +2423,26 @@ checksum = "dc044e573034e3d1f65e0fcee4467a6dc5720951cdb7ac2d16a32301ca9b4a29"
 dependencies = [
  "nix 0.32.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "madany"
+version = "1.0.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "eframe",
+ "egui",
+ "image",
+ "kamadak-exif",
+ "md-5",
+ "ratatui",
+ "rayon",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tract-onnx",
 ]
 
 [[package]]

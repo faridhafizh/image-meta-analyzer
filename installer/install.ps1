@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Wizard installer for Image Metadata Security Analyzer (Windows, CLI).
+    Wizard installer for Madany — Image Metadata Security Analyzer (Windows, CLI).
 
 .DESCRIPTION
     Downloads the official prebuilt release asset for this machine's
     architecture from GitHub Releases, verifies its SHA-256 checksum
-    against SHA256SUMS, installs image_meta_analyzer.exe into a per-user
+    against SHA256SUMS, installs madany.exe into a per-user
     directory (no administrator rights required), adds it to the user
     PATH, and verifies the installation by running `--help`.
 
@@ -15,7 +15,7 @@
 
 .PARAMETER InstallDir
     Destination folder. Defaults to
-    %LOCALAPPDATA%\Programs\ImageMetaAnalyzer.
+    %LOCALAPPDATA%\Programs\Madany.
 
 .PARAMETER SkipPathUpdate
     Do not add InstallDir to the user PATH environment variable.
@@ -28,11 +28,11 @@
 
 .PARAMETER ReleaseBaseUrl
     Base URL of the GitHub repository. Defaults to
-    https://github.com/faridhafizh/image-meta-analyzer/releases
-    (override with $env:IMAGE_META_ANALYZER_RELEASE_BASE_URL).
+    https://github.com/faridhafizh/madany/releases
+    (override with $env:MADANY_RELEASE_BASE_URL).
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/faridhafizh/image-meta-analyzer/master/installer/install.ps1 | iex
+    irm https://raw.githubusercontent.com/faridhafizh/madany/master/installer/install.ps1 | iex
 
 .EXAMPLE
     .\install.ps1 -Version v1.0.0
@@ -40,20 +40,20 @@
 [CmdletBinding()]
 param(
     [string]$Version,
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\ImageMetaAnalyzer"),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\Madany"),
     [switch]$SkipPathUpdate,
     [string]$LocalAsset,
     [string]$LocalChecksumFile,
-    [string]$ReleaseBaseUrl = $env:IMAGE_META_ANALYZER_RELEASE_BASE_URL
+    [string]$ReleaseBaseUrl = $env:MADANY_RELEASE_BASE_URL
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 if ([string]::IsNullOrWhiteSpace($ReleaseBaseUrl)) {
-    $ReleaseBaseUrl = "https://github.com/faridhafizh/image-meta-analyzer/releases"
+    $ReleaseBaseUrl = "https://github.com/faridhafizh/madany/releases"
 }
-$RepoApiUrl = "https://api.github.com/repos/faridhafizh/image-meta-analyzer"
+$RepoApiUrl = "https://api.github.com/repos/faridhafizh/madany"
 
 function Get-ArchSuffix {
     switch ($env:PROCESSOR_ARCHITECTURE) {
@@ -93,7 +93,7 @@ function Add-ToUserPath([string]$Directory) {
 }
 
 $arch = Get-ArchSuffix
-$workDir = Join-Path $env:TEMP ("image-meta-analyzer-install-" + [guid]::NewGuid().ToString("N"))
+$workDir = Join-Path $env:TEMP ("madany-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $workDir -Force | Out-Null
 
 try {
@@ -110,11 +110,11 @@ try {
         if ([string]::IsNullOrWhiteSpace($Version)) {
             Write-Host "Looking up the latest release..."
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $release = Invoke-RestMethod -Uri "$RepoApiUrl/releases/latest" -Headers @{ "User-Agent" = "image-meta-analyzer-installer" }
+            $release = Invoke-RestMethod -Uri "$RepoApiUrl/releases/latest" -Headers @{ "User-Agent" = "madany-installer" }
             $Version = $release.tag_name
         }
-        Write-Host "Installing Image Metadata Security Analyzer $Version (windows-$arch)..."
-        $assetName = "image-meta-analyzer-$Version-windows-$arch.zip"
+        Write-Host "Installing Madany $Version (windows-$arch)..."
+        $assetName = "madany-$Version-windows-$arch.zip"
         $assetPath = Join-Path $workDir $assetName
         $checksumPath = Join-Path $workDir "SHA256SUMS"
         $downloadBase = "$ReleaseBaseUrl/download/$Version"
@@ -125,21 +125,21 @@ try {
 
     $extractDir = Join-Path $workDir "extract"
     Expand-Archive -Path $assetPath -DestinationPath $extractDir -Force
-    $exe = Get-ChildItem -Path $extractDir -Filter "image_meta_analyzer.exe" -Recurse | Select-Object -First 1
-    if (-not $exe) { throw "image_meta_analyzer.exe not found inside the downloaded archive." }
+    $exe = Get-ChildItem -Path $extractDir -Filter "madany.exe" -Recurse | Select-Object -First 1
+    if (-not $exe) { throw "madany.exe not found inside the downloaded archive." }
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -Path $exe.FullName -Destination (Join-Path $InstallDir "image_meta_analyzer.exe") -Force
-    Write-Host "Installed: $(Join-Path $InstallDir 'image_meta_analyzer.exe')"
+    Copy-Item -Path $exe.FullName -Destination (Join-Path $InstallDir "madany.exe") -Force
+    Write-Host "Installed: $(Join-Path $InstallDir 'madany.exe')"
 
     if (-not $SkipPathUpdate) {
         Add-ToUserPath $InstallDir
     }
 
-    & (Join-Path $InstallDir "image_meta_analyzer.exe") --help | Out-Null
+    & (Join-Path $InstallDir "madany.exe") --help | Out-Null
     Write-Host ""
     Write-Host "Installation complete. Open a new terminal and run:"
-    Write-Host "  image_meta_analyzer --help"
+    Write-Host "  madany --help"
     Write-Host ""
     Write-Host "To uninstall: delete $InstallDir and remove it from the user PATH"
     Write-Host "(Settings > System > About > Advanced system settings > Environment Variables)."
