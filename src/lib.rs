@@ -15,6 +15,7 @@ pub mod patterns;
 pub mod report;
 pub mod security;
 pub mod style;
+pub mod sweep;
 #[cfg(feature = "tui")]
 pub mod tui;
 pub mod update;
@@ -25,3 +26,4 @@ pub use analyzer::{
     SoftwareInfo, TimestampInfo,
 };
 pub use security::{Category, SecurityFinding, Severity};
+pub use sweep::MetadataSweep;

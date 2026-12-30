@@ -91,8 +91,21 @@ pub fn now_rfc3339_utc() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let (y, mo, d, h, mi, s) = split_epoch(epoch);
+    format_rfc3339_utc(epoch)
+}
+
+/// Formats epoch seconds as RFC 3339 UTC (same shape as
+/// `now_rfc3339_utc`, for arbitrary instants like filesystem times).
+pub fn format_rfc3339_utc(epoch_seconds: i64) -> String {
+    let (y, mo, d, h, mi, s) = split_epoch(epoch_seconds);
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}+00:00")
+}
+
+/// Formats a `SystemTime` as RFC 3339 UTC, or `None` if it predates the
+/// epoch (not expected for filesystem times, but never panic).
+pub fn system_time_rfc3339(time: std::time::SystemTime) -> Option<String> {
+    let epoch = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format_rfc3339_utc(epoch.as_secs() as i64))
 }
 
 /// Formats epoch seconds as `YYYY-MM-DD HH:MM:SS`, matching chrono's

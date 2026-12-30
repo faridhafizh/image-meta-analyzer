@@ -2,7 +2,7 @@ use crate::analyzer::ImageReport;
 use crate::security::{SecurityFinding, Severity};
 use crate::style::StyleExt;
 
-pub fn print_report(report: &ImageReport, warnings_only: bool) {
+pub fn print_report(report: &ImageReport, warnings_only: bool, verbose: bool) {
     let divider = "─".repeat(62);
 
     // ── Header ────────────────────────────────────────────────────────────────
@@ -59,6 +59,9 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
             ),
         );
         kv("Color Mode", &report.image_info.color_mode);
+        if let Some(bit_depth) = report.image_info.bit_depth {
+            kv("Bit Depth", &format!("{bit_depth}"));
+        }
         kv_opt("Orientation", report.image_info.orientation.as_deref());
         kv_opt("Color Space", report.image_info.color_space.as_deref());
         kv_opt("X Resolution", report.image_info.x_resolution.as_deref());
@@ -66,7 +69,24 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
         println!();
 
         // ── Camera ────────────────────────────────────────────────────────────
-        if report.camera_info.make.is_some() || report.camera_info.model.is_some() {
+        let cam = &report.camera_info;
+        let has_camera = cam.make.is_some()
+            || cam.model.is_some()
+            || cam.lens_make.is_some()
+            || cam.lens_model.is_some()
+            || cam.serial_number.is_some()
+            || cam.body_serial.is_some()
+            || cam.exposure_time.is_some()
+            || cam.f_number.is_some()
+            || cam.iso.is_some()
+            || cam.focal_length.is_some()
+            || cam.focal_length_35mm.is_some()
+            || cam.flash.is_some()
+            || cam.white_balance.is_some()
+            || cam.metering_mode.is_some()
+            || cam.exposure_program.is_some()
+            || cam.exposure_bias.is_some();
+        if has_camera {
             section_header("Camera Information");
             kv_opt("Make", report.camera_info.make.as_deref());
             kv_opt("Model", report.camera_info.model.as_deref());
@@ -109,13 +129,19 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
         }
 
         // ── Timestamps ────────────────────────────────────────────────────────
-        if report.timestamps.datetime_original.is_some()
-            || report.timestamps.datetime_modified.is_some()
-        {
+        let ts = &report.timestamps;
+        let has_timestamps = ts.datetime_original.is_some()
+            || ts.datetime_digitized.is_some()
+            || ts.datetime_modified.is_some()
+            || ts.subsec_time.is_some()
+            || ts.timezone_offset.is_some();
+        if has_timestamps {
             section_header("Timestamps");
-            kv_opt("Original", report.timestamps.datetime_original.as_deref());
-            kv_opt("Digitized", report.timestamps.datetime_digitized.as_deref());
-            kv_opt("Modified", report.timestamps.datetime_modified.as_deref());
+            kv_opt("Original", ts.datetime_original.as_deref());
+            kv_opt("Digitized", ts.datetime_digitized.as_deref());
+            kv_opt("Modified", ts.datetime_modified.as_deref());
+            kv_opt("Sub-second", ts.subsec_time.as_deref());
+            kv_opt("Timezone Offset", ts.timezone_offset.as_deref());
             println!();
         }
 
@@ -164,6 +190,174 @@ pub fn print_report(report: &ImageReport, warnings_only: bool) {
                 &format!("{:.1}%", ai.probability_ai * 100.0),
             );
             kv("Threshold", &format!("{:.0}%", ai.threshold * 100.0));
+            println!();
+        }
+
+        // ── Deep forensic sweep ───────────────────────────────────────────────
+        // Informational: shown whenever found, independent of risk level.
+        let sweep = &report.metadata_sweep;
+
+        if let Some(fs) = &sweep.filesystem {
+            if fs.created.is_some() || fs.modified.is_some() || fs.accessed.is_some() {
+                section_header("Filesystem Times (UTC)");
+                kv_opt("Created", fs.created.as_deref());
+                kv_opt("Modified", fs.modified.as_deref());
+                kv_opt("Accessed", fs.accessed.as_deref());
+                println!();
+            }
+        }
+
+        if !sweep.segments.is_empty() {
+            section_header("Container Segments");
+            for seg in &sweep.segments {
+                let detail = seg.detail.as_deref().unwrap_or("");
+                println!(
+                    "    {:<18} {:>10} B  @ {:<8} {}",
+                    seg.kind,
+                    seg.size,
+                    seg.offset,
+                    detail.dimmed()
+                );
+            }
+            println!();
+        }
+
+        if let Some(jfif) = &sweep.jfif {
+            section_header("JFIF Header");
+            kv("Version", &jfif.version);
+            kv(
+                "Density",
+                &format!(
+                    "{}x{} {}",
+                    jfif.x_density, jfif.y_density, jfif.density_unit
+                ),
+            );
+            if jfif.thumbnail_width > 0 || jfif.thumbnail_height > 0 {
+                kv(
+                    "JFIF Thumbnail",
+                    &format!("{}x{}", jfif.thumbnail_width, jfif.thumbnail_height),
+                );
+            }
+            println!();
+        }
+
+        if !sweep.texts.is_empty() {
+            section_header("Embedded Text");
+            for text in &sweep.texts {
+                kv(
+                    &format!("{}:{}", text.source, text.key),
+                    &truncate_display(&text.value, 300),
+                );
+            }
+            println!();
+        }
+
+        if let Some(xmp) = &sweep.xmp {
+            if !xmp.fields.is_empty() {
+                section_header("XMP Metadata");
+                for (key, value) in &xmp.fields {
+                    kv(key, &truncate_display(value, 300));
+                }
+                println!();
+            }
+        }
+
+        if !sweep.iptc.is_empty() {
+            section_header("IPTC Metadata");
+            for field in &sweep.iptc {
+                kv(&field.name, &truncate_display(&field.value, 300));
+            }
+            println!();
+        }
+
+        if let Some(icc) = &sweep.icc_profile {
+            section_header("ICC Profile");
+            kv_opt("Name", icc.name.as_deref());
+            kv_opt("Description", icc.description.as_deref());
+            kv_opt("Device Class", icc.device_class.as_deref());
+            kv("Size", &format!("{} bytes", icc.size));
+            kv("SHA-256", &icc.sha256);
+            println!();
+        }
+
+        if let Some(gif) = &sweep.gif {
+            section_header("GIF Header");
+            kv("Version", &gif.version);
+            kv("Logical Screen", &format!("{}x{}", gif.width, gif.height));
+            kv(
+                "Global Color Table",
+                &format!(
+                    "{} ({} entries)",
+                    gif.has_global_color_table, gif.global_color_table_entries
+                ),
+            );
+            kv("Background Index", &gif.background_color_index.to_string());
+            if let Some(loop_count) = gif.loop_count {
+                kv("Loop Count (NETSCAPE)", &loop_count.to_string());
+            }
+            println!();
+        }
+
+        if let Some(webp) = &sweep.webp {
+            section_header("WebP (VP8X)");
+            kv(
+                "Canvas",
+                &format!("{}x{}", webp.canvas_width, webp.canvas_height),
+            );
+            kv(
+                "Features",
+                &format!(
+                    "icc={} alpha={} exif={} xmp={} animated={}",
+                    webp.has_icc_profile,
+                    webp.has_alpha,
+                    webp.has_exif,
+                    webp.has_xmp,
+                    webp.is_animated
+                ),
+            );
+            println!();
+        }
+
+        if let Some(time) = &sweep.png_time {
+            section_header("PNG tIME Chunk");
+            kv("Modified (UTC)", time);
+            println!();
+        }
+
+        if let Some(thumb) = &sweep.thumbnail {
+            section_header("Embedded EXIF Thumbnail");
+            kv("Format", &thumb.format);
+            kv("Size", &format!("{} bytes", thumb.size));
+            if let (Some(w), Some(h)) = (thumb.width, thumb.height) {
+                kv("Dimensions", &format!("{w}x{h}"));
+            }
+            kv("SHA-256", &thumb.sha256);
+            println!();
+        }
+
+        if let Some(trailing) = &sweep.trailing_data {
+            section_header("Trailing Data After Image End");
+            println!(
+                "    {} {} bytes of data follow the logical end of the image (possible appended payload).",
+                "⚠".yellow().bold(),
+                trailing.size
+            );
+            kv("SHA-256", &trailing.sha256);
+            kv("First Bytes (hex)", &trailing.preview_hex);
+            println!();
+        }
+
+        if verbose && !report.raw_exif.is_empty() {
+            section_header("Raw Metadata (verbose)");
+            let mut entries: Vec<(&String, &String)> = report.raw_exif.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            for (key, value) in entries {
+                println!(
+                    "    {} {}",
+                    format!("{key}:").bright_black(),
+                    truncate_display(value, 300).white()
+                );
+            }
             println!();
         }
     }
@@ -229,4 +423,19 @@ fn kv_opt(key: &str, value: Option<&str>) {
             kv(key, v);
         }
     }
+}
+
+/// Collapses whitespace/newlines and bounds display length (char-safe).
+fn truncate_display(text: &str, max_chars: usize) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
+    let flat = flat.trim();
+    if flat.chars().count() <= max_chars {
+        return flat.to_string();
+    }
+    let mut out: String = flat.chars().take(max_chars).collect();
+    out.push('…');
+    out
 }

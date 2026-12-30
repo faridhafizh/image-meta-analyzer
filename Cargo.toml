@@ -53,13 +53,15 @@ tract-onnx = { version = "0.23", optional = true }
 ratatui = { version = "0.30", optional = true }
 crossterm = { version = "0.29", optional = true }
 
+# zlib decompression for PNG zTXt / compressed iTXt / iCCP chunks (src/sweep.rs).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
 # Self-update (`madany update`, feature `update`): sync HTTPS via ureq+rustls,
 # plus zip/tar.gz extraction of the release asset. Pure helpers in
 # src/update.rs are always compiled; only downloads need this feature.
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 tar = { version = "0.4", optional = true }
-flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 
 # Optional desktop GUI (feature `gui`)
 egui = { version = "0.38", optional = true }
@@ -71,11 +73,11 @@ rfd = { version = "0.18", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp"] }
 
 [features]
-default = []
+default = ["ai"]
 ai = ["tract-onnx", "dep:image"]
 tui = ["dep:ratatui", "dep:crossterm"]
 gui = ["dep:egui", "dep:eframe", "dep:rfd"]
-update = ["dep:ureq", "dep:zip", "dep:tar", "dep:flate2"]
+update = ["dep:ureq", "dep:zip", "dep:tar"]
 
 [lints.clippy]
 unwrap_used = "deny"

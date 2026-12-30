@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai::{AiDetection, AiEngine};
 use crate::dimensions;
-use crate::format::{format_size_decimal, now_rfc3339_utc};
+use crate::format::{format_size_decimal, now_rfc3339_utc, system_time_rfc3339};
 use crate::hash;
 use crate::security::{self, SecurityFinding};
+use crate::sweep::{self, FilesystemTimes, MetadataSweep, ThumbnailInfo};
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Data structures
@@ -29,6 +30,12 @@ pub struct ImageReport {
     pub timestamps: TimestampInfo,
     pub software_info: SoftwareInfo,
     pub raw_exif: HashMap<String, String>,
+
+    /// Deep forensic sweep beyond EXIF: container segment/chunk
+    /// inventory, XMP, IPTC, ICC profile, embedded thumbnail summary,
+    /// trailing data, filesystem times, and GIF/WebP details.
+    /// Informational only — never affects the risk score by itself.
+    pub metadata_sweep: MetadataSweep,
 
     /// Present only when `--ai` inference ran for this file. Skipped in
     /// serialization when absent so default JSON output is unchanged.
@@ -150,7 +157,13 @@ pub fn analyze_image(
     ai_threshold: f64,
 ) -> Result<ImageReport, Box<dyn std::error::Error>> {
     let file = File::open(path)?;
-    let size_bytes = file.metadata()?.len();
+    let metadata = file.metadata()?;
+    let size_bytes = metadata.len();
+    let filesystem_times = FilesystemTimes {
+        created: metadata.created().ok().and_then(system_time_rfc3339),
+        modified: metadata.modified().ok().and_then(system_time_rfc3339),
+        accessed: metadata.accessed().ok().and_then(system_time_rfc3339),
+    };
     // One buffered reader is reused (and re-seeked) for every pass so the
     // file is opened once and reads stay buffered throughout.
     let mut reader = BufReader::with_capacity(256 * 1024, &file);
@@ -183,12 +196,23 @@ pub fn analyze_image(
         image_info.color_mode = info.color_mode;
     }
 
+    // ── Deep forensic sweep (container segments, XMP/IPTC/ICC, ...) ────────
+    // Runs before EXIF so its EXIF-payload offset can locate the embedded
+    // thumbnail. Informational: findings below still come from EXIF +
+    // the pattern scanners over the merged raw map.
+    reader.seek(SeekFrom::Start(0))?;
+    let mut metadata_sweep = sweep::sweep(&mut reader, &format, size_bytes);
+    if let Some(bit_depth) = metadata_sweep.detected_bit_depth {
+        image_info.bit_depth = Some(bit_depth);
+    }
+
     // ── EXIF parsing (single pass) ───────────────────────────────────────────
     let mut camera_info = CameraInfo::default();
     let mut gps_info_opt: Option<GpsInfo> = None;
     let mut timestamps = TimestampInfo::default();
     let mut software_info = SoftwareInfo::default();
     let mut raw_exif: HashMap<String, String> = HashMap::new();
+    let mut thumbnail_info: Option<ThumbnailInfo> = None;
     reader.seek(SeekFrom::Start(0))?;
     {
         let exif_reader = Reader::new();
@@ -292,6 +316,7 @@ pub fn analyze_image(
             }
 
             gps_info_opt = extract_gps(&exif);
+            thumbnail_info = extract_thumbnail(&exif, metadata_sweep.exif_tiff_offset, &mut reader);
         }
     }
 
@@ -306,6 +331,32 @@ pub fn analyze_image(
         }
     }
     drop(reader);
+
+    // ── Merge the sweep into the scannable raw map ───────────────────────────
+    // Keys are prefixed by source (PngText:, JpegComment:, Xmp:, Iptc:, ...)
+    // so the existing AI-metadata / PII pattern scanners see this content
+    // exactly like EXIF values. GIF "Comment" keys keep their index.
+    for text in &metadata_sweep.texts {
+        raw_exif.insert(format!("{}:{}", text.source, text.key), text.value.clone());
+    }
+    if let Some(ref xmp) = metadata_sweep.xmp {
+        for (key, value) in &xmp.fields {
+            raw_exif.insert(format!("Xmp:{key}"), value.clone());
+        }
+    }
+    for field in &metadata_sweep.iptc {
+        raw_exif.insert(format!("Iptc:{}", field.name), field.value.clone());
+    }
+    if let Some(ref icc) = metadata_sweep.icc_profile {
+        if let Some(name) = &icc.name {
+            raw_exif.insert("IccProfileName".to_string(), name.clone());
+        }
+        if let Some(desc) = &icc.description {
+            raw_exif.insert("IccProfileDescription".to_string(), desc.clone());
+        }
+    }
+    metadata_sweep.thumbnail = thumbnail_info;
+    metadata_sweep.filesystem = Some(filesystem_times);
 
     // ── Optional local AI pixel classification ───────────────────────────────
     let ai_detection = run_ai_classification(&file, ai_engine, ai_threshold);
@@ -353,6 +404,7 @@ pub fn analyze_image(
         timestamps,
         software_info,
         raw_exif,
+        metadata_sweep,
         ai_detection,
         security_findings,
         findings_summary,
@@ -472,6 +524,42 @@ fn extract_gps(exif: &exif::Exif) -> Option<GpsInfo> {
             "https://www.google.com/maps?q={:.6},{:.6}",
             lat_signed, lon_signed
         ),
+    })
+}
+
+/// Locates the embedded EXIF thumbnail (IFD1 JPEGInterchangeFormat /
+/// Length, relative to the TIFF header) and summarizes it: size, SHA-256,
+/// format, and decoded dimensions. The bytes themselves are never written
+/// to disk.
+fn extract_thumbnail<R: Read + Seek>(
+    exif: &exif::Exif,
+    tiff_offset: Option<u64>,
+    reader: &mut R,
+) -> Option<ThumbnailInfo> {
+    let tiff_offset = tiff_offset?;
+    let offset = exif
+        .get_field(Tag::JPEGInterchangeFormat, In::THUMBNAIL)?
+        .value
+        .get_uint(0)? as u64;
+    let length = exif
+        .get_field(Tag::JPEGInterchangeFormatLength, In::THUMBNAIL)?
+        .value
+        .get_uint(0)? as usize;
+    if length == 0 || length > 16 * 1024 * 1024 {
+        return None;
+    }
+    reader.seek(SeekFrom::Start(tiff_offset + offset)).ok()?;
+    let mut bytes = vec![0u8; length];
+    reader.read_exact(&mut bytes).ok()?;
+    let format = detect_format(&bytes[..bytes.len().min(16)]).to_string();
+    let dims = dimensions::parse_header_info(&mut std::io::Cursor::new(&bytes), &format);
+    let (sha256, _) = hash::compute_hashes(&mut std::io::Cursor::new(&bytes)).ok()?;
+    Some(ThumbnailInfo {
+        size: bytes.len() as u64,
+        sha256,
+        format,
+        width: dims.as_ref().map(|d| d.width),
+        height: dims.as_ref().map(|d| d.height),
     })
 }
 
@@ -944,6 +1032,41 @@ mod tests {
         crc_data.extend_from_slice(data);
         chunk.extend_from_slice(&crc32_png(&crc_data).to_be_bytes());
         chunk
+    }
+
+    #[test]
+    fn sweep_surfaces_xmp_trailing_and_filesystem() {
+        // EXIF fixture + an XMP APP1 (inserted after SOI) + appended bytes.
+        let mut jpeg = build_exif_jpeg();
+        let xmp_packet = b"<rdf:RDF><rdf:Description dc:description=\"Stable Diffusion, Steps: 20, Sampler: Euler\"/></rdf:RDF>";
+        let mut app1_payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+        app1_payload.extend_from_slice(xmp_packet);
+        let mut app1 = vec![0xff, 0xe1];
+        app1.extend_from_slice(&((app1_payload.len() + 2) as u16).to_be_bytes());
+        app1.extend_from_slice(&app1_payload);
+        jpeg.splice(2..2, app1);
+        jpeg.extend_from_slice(b"hidden");
+
+        let path = write_temp("fixture_sweep.jpg", &jpeg);
+        let report = analyze_image(&path, false, None, 0.5).unwrap();
+
+        let xmp = report.metadata_sweep.xmp.as_ref().expect("xmp surfaced");
+        assert_eq!(
+            xmp.fields.get("dc:description").map(String::as_str),
+            Some("Stable Diffusion, Steps: 20, Sampler: Euler")
+        );
+        // Merged into the scannable raw map under the Xmp: prefix...
+        assert!(report.raw_exif.contains_key("Xmp:dc:description"));
+        // ...so the existing AI-metadata scanner fires on it.
+        assert!(report.security_findings.iter().any(|f| f.id == "AI-001"));
+        // Trailing bytes after EOI are inventoried, not scored.
+        assert_eq!(
+            report.metadata_sweep.trailing_data.as_ref().map(|t| t.size),
+            Some(6)
+        );
+        // Filesystem times are always captured.
+        let fs = report.metadata_sweep.filesystem.expect("fs times");
+        assert!(fs.modified.is_some());
     }
 
     #[test]

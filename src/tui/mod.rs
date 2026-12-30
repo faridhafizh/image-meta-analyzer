@@ -483,6 +483,7 @@ mod tests {
             timestamps: TimestampInfo::default(),
             software_info: SoftwareInfo::default(),
             raw_exif: std::collections::HashMap::new(),
+            metadata_sweep: crate::sweep::MetadataSweep::default(),
             ai_detection: None,
             security_findings: Vec::new(),
             findings_summary: FindingsSummary::default(),

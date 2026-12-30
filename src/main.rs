@@ -188,7 +188,7 @@ fn main() {
                 if args.json {
                     all_reports.push(report);
                 } else {
-                    report::print_report(&report, args.warnings_only);
+                    report::print_report(&report, args.warnings_only, args.verbose);
                 }
             }
             Err(e) => {
@@ -483,7 +483,7 @@ fn run_interactive_cli(args: &Args) {
                         let _ = serde_json::to_writer_pretty(std::io::stdout(), &report);
                         println!();
                     } else {
-                        report::print_report(&report, args.warnings_only);
+                        report::print_report(&report, args.warnings_only, args.verbose);
                     }
                 }
                 Err(e) => {
