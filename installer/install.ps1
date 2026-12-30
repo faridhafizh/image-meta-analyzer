@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Wizard installer for Madany — Image Metadata Security Analyzer (Windows, CLI).
 
