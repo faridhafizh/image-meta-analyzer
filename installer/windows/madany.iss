@@ -2,12 +2,14 @@
 ; Per-user install (no administrator rights), adds the install folder to
 ; the user PATH, and registers a standard uninstaller.
 ;
-; Build in CI with:
-;   iscc /DMyAppVersion=1.0.0 /DArch=x86_64 /DSourceDir=<staging dir> installer\windows\madany.iss
+; Build in CI with (the Release workflow always passes /DMyAppVersion from
+; the git tag, so the default below only applies to manual local builds):
+;   iscc /DMyAppVersion=1.0.8 /DArch=x86_64 /DSourceDir=<staging dir> installer\windows\madany.iss
 ; The staging dir must contain madany.exe.
+; Keep the default in sync with `version` in Cargo.toml (and the release tag).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.8"
 #endif
 #ifndef Arch
   #define Arch "x86_64"

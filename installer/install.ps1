@@ -150,7 +150,30 @@ try {
         Add-ToUserPath $InstallDir
     }
 
-    & (Join-Path $InstallDir "madany.exe") --help | Out-Null
+    $installedExe = Join-Path $InstallDir "madany.exe"
+    & $installedExe --help | Out-Null
+
+    # The binary's self-reported version is baked from Cargo.toml
+    # (CARGO_PKG_VERSION), while $Version is the release tag. A mismatch means
+    # the release assets were built from the wrong source; warn loudly rather
+    # than silently claiming the requested version was installed.
+    $reportedVersionLine = (& $installedExe --version | Select-Object -First 1)
+    if ($reportedVersionLine -and ($reportedVersionLine -match '(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)')) {
+        $reportedVersion = $Matches[1]
+        if (-not [string]::IsNullOrWhiteSpace($Version)) {
+            $expectedVersion = $Version -replace '^v', ''
+            if ($reportedVersion -ne $expectedVersion) {
+                Write-Warning "Version mismatch: requested release $Version but madany.exe reports v$reportedVersion. The installed binary may have been built from the wrong source."
+            } else {
+                Write-Host "Verified version: madany $reportedVersion"
+            }
+        } else {
+            Write-Host "Installed binary version: madany $reportedVersion"
+        }
+    } else {
+        Write-Warning "Could not determine the installed binary version from: $reportedVersionLine"
+    }
+
     Write-Host ""
     Write-Host "Installation complete. Open a new terminal and run:"
     Write-Host "  madany --help"

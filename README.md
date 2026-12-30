@@ -306,7 +306,7 @@ Notes:
 
 ```
 ╔══════════════════════════════════════════════════════════╗
-║                      MADANY  v1.0.0                      ║
+║                      MADANY  v1.0.8                      ║
 ║             Image Metadata Security Analyzer             ║
 ║          Detect privacy leaks hidden in images           ║
 ╚══════════════════════════════════════════════════════════╝

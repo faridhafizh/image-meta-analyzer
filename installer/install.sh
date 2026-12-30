@@ -131,6 +131,25 @@ main() {
 
     "${INSTALL_DIR}/madany" --help >/dev/null \
         || fail "Installed binary failed its --help smoke test."
+
+    # The binary reports the version baked in from Cargo.toml
+    # (CARGO_PKG_VERSION), while $version is the release tag. Warn on mismatch
+    # so a release built from the wrong source is immediately visible.
+    local version_line reported expected
+    version_line="$("${INSTALL_DIR}/madany" --version 2>/dev/null | head -n 1 || true)"
+    if [[ "$version_line" =~ ([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?) ]]; then
+        reported="${BASH_REMATCH[1]}"
+        expected="${version:-}"
+        expected="${expected#v}"
+        if [ -n "$expected" ] && [ "$reported" != "$expected" ]; then
+            echo "Warning: version mismatch: requested release ${version} but madany reports v${reported}. The installed binary may have been built from the wrong source." >&2
+        else
+            echo "Verified version: madany ${reported}"
+        fi
+    else
+        echo "Warning: could not determine the installed binary version from: ${version_line}" >&2
+    fi
+
     echo ""
     echo "Installation complete."
     case ":${PATH}:" in

@@ -63,6 +63,22 @@ jobs:
             echo "version=v${semver}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify release tag matches Cargo.toml
+        # The binary's self-reported version (clap `version`, banner,
+        # `madany update`) is baked from Cargo.toml via CARGO_PKG_VERSION,
+        # while asset names use the git tag. Fail fast if the two diverge so
+        # a release can never again ship binaries mislabeled with an old version.
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          crate_version="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"
+          echo "Release tag: v${tag} | Cargo.toml version: ${crate_version}"
+          if [ "$tag" != "$crate_version" ]; then
+            echo "::error::Tag v${tag} does not match Cargo.toml version ${crate_version}. Bump version in Cargo.toml and Cargo.lock, commit, then re-tag."
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
