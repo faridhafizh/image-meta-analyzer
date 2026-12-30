@@ -85,6 +85,12 @@ jobs:
         # (`madany --tui/--gui`; default lean builds omit these features.)
         run: cargo build --release --locked --features update,tui,gui --target ${{ matrix.target }}
 
+      - name: Download AI model
+        shell: bash
+        run: |
+          # Download the AI detector model (standalone ONNX, no external deps)
+          curl -L -o dist/staging/ai-detector.onnx "https://github.com/owulveryck/ai_detector/raw/main/model.onnx"
+
       - name: Stage binary
         shell: bash
         run: |
