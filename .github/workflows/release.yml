@@ -108,10 +108,19 @@ jobs:
 
       - name: Free disk space (macOS)
         # The embedded AI model makes build artifacts large; reclaim the
-        # target dir before DMG packaging so macOS runners have room.
+        # target dir and runner caches before DMG packaging so macOS
+        # runners have room (hdiutil fails with ENOSPC otherwise).
         if: matrix.os_name == 'macos'
         shell: bash
-        run: rm -rf target
+        run: |
+          df -h
+          rm -rf target
+          rm -rf "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true
+          rm -rf "$HOME/Library/Caches"/* 2>/dev/null || true
+          sudo rm -rf /Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
+          sudo rm -rf /Users/runner/Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
+          sudo rm -rf /Applications/Xcode_*.app 2>/dev/null || true
+          df -h
 
       - name: Package Windows zip
         if: matrix.os_name == 'windows'
@@ -151,7 +160,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/dmg-staging
-          cp dist/staging/madany dist/dmg-staging/
+          mv dist/staging/madany dist/dmg-staging/
           cp installer/macos/README-install.txt dist/dmg-staging/
           cp LICENSE dist/dmg-staging/
           dmg="dist/madany-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg"
