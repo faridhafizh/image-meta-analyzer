@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Wizard installer for Madany — Image Metadata Security Analyzer (Windows, CLI).
 
@@ -110,7 +110,21 @@ try {
         if ([string]::IsNullOrWhiteSpace($Version)) {
             Write-Host "Looking up the latest release..."
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $release = Invoke-RestMethod -Uri "$RepoApiUrl/releases/latest" -Headers @{ "User-Agent" = "madany-installer" }
+            try {
+                $release = Invoke-RestMethod -Uri "$RepoApiUrl/releases/latest" -Headers @{ "User-Agent" = "madany-installer" }
+            } catch {
+                $statusCode = $null
+                if ($_.Exception.PSObject.Properties["Response"] -and $_.Exception.Response) {
+                    $statusCode = [int]$_.Exception.Response.StatusCode
+                }
+                if ($statusCode -eq 404) {
+                    throw "No published GitHub release found for $RepoApiUrl. Check $ReleaseBaseUrl or build from source with: cargo install --git https://github.com/faridhafizh/madany.git"
+                }
+                throw "Failed to look up the latest release: $($_.Exception.Message)"
+            }
+            if (-not $release -or -not $release.PSObject.Properties["tag_name"] -or [string]::IsNullOrWhiteSpace($release.tag_name)) {
+                throw "Could not determine the latest release tag from $RepoApiUrl/releases/latest."
+            }
             $Version = $release.tag_name
         }
         Write-Host "Installing Madany $Version (windows-$arch)..."

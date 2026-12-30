@@ -100,7 +100,11 @@ main() {
         if [ -z "$version" ]; then
             echo "Looking up the latest release..."
             local api_url="https://api.github.com/repos/${REPO}/releases/latest"
-            version="$(download_to_stdout "$api_url" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+            local release_json=""
+            if ! release_json="$(download_to_stdout "$api_url")"; then
+                fail "Could not fetch the latest release from ${api_url}. No published GitHub release may exist yet — check ${RELEASE_BASE_URL} or build from source with: cargo install --git https://github.com/${REPO}.git"
+            fi
+            version="$(printf '%s\n' "$release_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
             [ -n "$version" ] || fail "Could not determine the latest release tag."
         fi
         asset_name="madany-${version}-${os}-${arch}.tar.gz"
@@ -150,7 +154,7 @@ download_to_stdout() {
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL -H "User-Agent: madany-installer" "$1"
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -O - "$1"
+        wget -q -U "madany-installer" -O - "$1"
     else
         fail "Neither curl nor wget found."
     fi
