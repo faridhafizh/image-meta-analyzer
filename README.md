@@ -87,11 +87,9 @@ Each GitHub Release also includes:
 
 - **Windows:** `madany-vX.Y.Z-windows-<arch>-setup.exe` (Inno Setup, per-user, adds to PATH, includes uninstaller)
 - **Linux:** `madany-vX.Y.Z-linux-<arch>.deb` (`sudo dpkg -i ...`)
-- **macOS:** `madany-vX.Y.Z-macos-<arch>.dmg` (contains the binary + install instructions)
 
-Native packages are currently unsigned/not notarized. Windows SmartScreen or
-macOS Gatekeeper may warn on first run; the script installer removes the macOS
-quarantine flag automatically, and the DMG includes the manual `xattr` step.
+Native packages are currently unsigned/not notarized. Windows SmartScreen may
+warn on first run.
 
 ### Build from source
 
