@@ -1,7 +1,8 @@
 //! Local, CPU-only AI-generated-image detection.
 //!
-//! The model is an external ONNX file supplied by the user (`--ai-model`);
-//! nothing is downloaded or embedded. Contract (v1):
+//! An ONNX model is embedded in the binary (`assets/ai-detector.onnx`) so
+//! `madany --ai` works out of the box. Users can still override it with
+//! `--ai-model <path>` or `$MADANY_AI_MODEL`. Contract (v1):
 //! - Input: float32 NCHW tensor `[1, 3, H, W]` at the model's declared
 //!   spatial size (224x224 when the model is dynamic), RGB normalized with
 //!   ImageNet mean/std: mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225].
@@ -121,10 +122,19 @@ pub struct AiEngine {
 #[cfg(not(feature = "ai"))]
 impl AiEngine {
     pub fn load(_model_path: &Path) -> Result<Self, BoxError> {
-        Err(err(
-            "AI support is not compiled in: rebuild with `cargo build --features ai`",
-        ))
+        Err(not_compiled_err())
     }
+
+    /// Loads the default model. Without the `ai` feature there is no
+    /// embedded model, so this always reports the build instruction.
+    pub fn load_default() -> Result<Self, BoxError> {
+        Err(not_compiled_err())
+    }
+}
+
+#[cfg(not(feature = "ai"))]
+fn not_compiled_err() -> BoxError {
+    err("AI support is not compiled in: rebuild with `cargo build --features ai`")
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -139,6 +149,8 @@ pub struct AiEngine {
 }
 
 #[cfg(feature = "ai")]
+const EMBEDDED_MODEL: &[u8] = include_bytes!("../assets/ai-detector.onnx");
+#[cfg(feature = "ai")]
 const COLOR_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 #[cfg(feature = "ai")]
 const COLOR_STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -147,8 +159,8 @@ const DEFAULT_INPUT_SIZE: usize = 224;
 
 #[cfg(feature = "ai")]
 impl AiEngine {
-    /// Loads and validates the ONNX model once. Any problem is a hard
-    /// error so the caller can fail fast before processing files.
+    /// Loads and validates an explicit ONNX model once. Any problem is a
+    /// hard error so the caller can fail fast before processing files.
     pub fn load(model_path: &Path) -> Result<Self, BoxError> {
         use tract_onnx::prelude::*;
 
@@ -164,6 +176,43 @@ impl AiEngine {
                 model_path.display()
             ))
         })?;
+        Self::from_model(model)
+    }
+
+    /// Loads the default model: `$MADANY_AI_MODEL` if set, else an
+    /// `ai-detector.onnx` in the working directory or next to the
+    /// executable when present, else the model embedded in the binary.
+    pub fn load_default() -> Result<Self, BoxError> {
+        use tract_onnx::prelude::*;
+
+        if let Ok(p) = std::env::var("MADANY_AI_MODEL") {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                return Self::load(Path::new(trimmed));
+            }
+        }
+        let cwd_model = PathBuf::from("ai-detector.onnx");
+        if cwd_model.exists() {
+            return Self::load(&cwd_model);
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let beside_exe = dir.join("ai-detector.onnx");
+                if beside_exe.exists() {
+                    return Self::load(&beside_exe);
+                }
+            }
+        }
+        let mut cursor = std::io::Cursor::new(EMBEDDED_MODEL);
+        let model = tract_onnx::onnx()
+            .model_for_read(&mut cursor)
+            .map_err(|e| err(&format!("failed to load built-in ONNX model: {e}")))?;
+        Self::from_model(model)
+    }
+
+    /// Validates the input contract and prepares a parsed model for inference.
+    fn from_model(model: tract_onnx::prelude::InferenceModel) -> Result<Self, BoxError> {
+        use tract_onnx::prelude::*;
 
         // Input contract: [N, 3, H, W]; fall back to 224 for dynamic dims.
         let input_shape = model.input_fact(0)?.shape.clone();

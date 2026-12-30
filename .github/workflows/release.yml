@@ -106,28 +106,6 @@ jobs:
             done
           fi
 
-      - name: Download AI model
-        shell: bash
-        run: |
-          # Download the AI detector model (standalone ONNX, no external deps)
-          curl -L -o dist/staging/ai-detector.onnx "https://github.com/owulveryck/ai_detector/raw/main/model.onnx"
-          if [ "${{ matrix.os_name }}" = "windows" ]; then
-            cp "target/${{ matrix.target }}/release/madany.exe" dist/staging/
-            # Compat aliases (the main binary also supports --tui/--gui).
-            for bin in madany_tui.exe madany_gui.exe; do
-              if [ -f "target/${{ matrix.target }}/release/$bin" ]; then
-                cp "target/${{ matrix.target }}/release/$bin" dist/staging/
-              fi
-            done
-          else
-            cp "target/${{ matrix.target }}/release/madany" dist/staging/
-            for bin in madany_tui madany_gui; do
-              if [ -f "target/${{ matrix.target }}/release/$bin" ]; then
-                cp "target/${{ matrix.target }}/release/$bin" dist/staging/
-              fi
-            done
-          fi
-
       - name: Package Windows zip
         if: matrix.os_name == 'windows'
         shell: pwsh

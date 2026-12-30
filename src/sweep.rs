@@ -844,9 +844,8 @@ fn sweep_jpeg<R: Read + Seek>(reader: &mut R, file_size: u64, out: &mut Metadata
                     out.jfif = Some(JfifInfo {
                         version: format!("{}.{}", payload[5], payload[6]),
                         density_unit: units.to_string(),
-                        x_density: u16::from_be_bytes(
-                            payload[8..10].try_into().unwrap_or_default(),
-                        ) as u32,
+                        x_density: u16::from_be_bytes(payload[8..10].try_into().unwrap_or_default())
+                            as u32,
                         y_density: u16::from_be_bytes(
                             payload[10..12].try_into().unwrap_or_default(),
                         ) as u32,

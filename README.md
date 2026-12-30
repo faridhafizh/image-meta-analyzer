@@ -196,12 +196,13 @@ cargo build --release --features gui  # source build
 ```
 
 Use "Add files..." (file picker) or type a path and press "Analyze path".
-The GUI only shows the AI Detection section when the binary was built with
-`--features ai` and started with `--ai`/`--ai-model`.
+The GUI shows the AI Detection section when started with `--ai`/`--ai-model`
+(AI support is enabled by default).
 
 Binary sizes (Windows, release, measured 2026-12-28 — see `OPTIMIZATION_PLAN.md`):
 default CLI ≈ 0.9 MB (943,104 bytes); `--features tui` ≈ 1.1 MB (1,114,624 bytes);
-`--features gui` ≈ 10.6 MB (11,154,944 bytes); `--features ai` ≈ 20.3 MB.
+`--features gui` ≈ 10.6 MB (11,154,944 bytes); AI-enabled builds embed the
+~45 MB ONNX model, so they are correspondingly larger.
 
 ---
 
@@ -263,25 +264,30 @@ Files are analyzed in parallel (bounded by `--jobs`; default is one worker per C
 ./madany *.jpg --jobs 4
 ```
 
-### Local AI detection (optional, CPU only)
+### Local AI detection (built-in, CPU only)
 
-An optional pixel-based classifier estimates whether an image is AI-generated. It runs entirely locally via [ONNX](https://onnx.ai/) inference (pure-Rust `tract`, CPU only) — no network, no GPU, no model bundled in the binary.
-
-Build with the `ai` feature, then supply your own model file:
+A pixel-based classifier estimates whether an image is AI-generated. It runs entirely locally via [ONNX](https://onnx.ai/) inference (pure-Rust `tract`, CPU only) — no network, no GPU. The default build includes AI support and embeds a detector model, so it works out of the box:
 
 ```bash
-cargo build --release --features ai
-./madany photo.png --ai --ai-model ./ai-detector.onnx
+madany photo.png --ai
 ```
+
+To use your own compatible model, pass `--ai-model <path>` or set `$MADANY_AI_MODEL`:
+
+```bash
+madany photo.png --ai --ai-model ./custom-detector.onnx
+```
+
+Source builds without AI are still possible with `--no-default-features`.
 
 **Model contract (v1):** the model takes a float32 NCHW tensor `[1, 3, H, W]` (RGB, ImageNet mean/std normalization: mean `[0.485, 0.456, 0.406]`, std `[0.229, 0.224, 0.225]`) at its declared spatial size (224×224 if dynamic), and returns either `[1, 2]` logits/probabilities (index 1 = AI-generated, index 0 = real) or `[1, 1]` for AI-generated. Any compatible `.onnx` works; choose one whose license and accuracy you have verified for your use case.
 
 Notes:
 
-- `--ai-model` implies `--ai`; without either, the model path defaults to `$MADANY_AI_MODEL`, then `./ai-detector.onnx`.
-- A missing/invalid model is a hard error (exit 1) before any file is processed.
+- `--ai-model` implies `--ai`. Without it, the model is resolved from `$MADANY_AI_MODEL`, then `./ai-detector.onnx`, then next to the executable, then the built-in embedded model.
+- An explicit `--ai-model`/`$MADANY_AI_MODEL` path that is missing or invalid is a hard error (exit 1) before any file is processed.
 - Results appear as an `ai_detection` JSON object and an **AI Detection** report section. Above `--ai-threshold` (default `0.5`) an Info-severity `AI-005` finding is added. It never changes the risk score or level: classifier output is statistical, not proof of origin.
-- With `--ai`, `--features ai` also enables full pixel decoding for classification; without it, the default build stays lean (no inference code linked).
+- `--ai` also enables full pixel decoding for classification; builds with `--no-default-features` stay lean (no inference code linked).
 - HEIC pixel decoding is not supported by the `image` crate, so `--ai` is skipped (with a stderr warning) for undecodable files.
 
 ### Options summary
@@ -293,7 +299,7 @@ Notes:
 | `--output <FILE>`  | Write the report to a file (use with `--json`)   |
 | `--verbose`        | Dump all raw EXIF tags                           |
 | `--jobs <N>`       | Files to analyze in parallel (default: CPU cores) |
-| `--ai` / `--ai-model <PATH>` / `--ai-threshold <P>` | Local AI-generated-image classification (needs `--features ai` build) |
+| `--ai` / `--ai-model <PATH>` / `--ai-threshold <P>` | Local AI-generated-image classification (built-in model) |
 | `--help`           | Show help                                        |
 
 ---

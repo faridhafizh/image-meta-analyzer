@@ -45,13 +45,12 @@ struct Args {
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(usize))]
     jobs: Option<usize>,
 
-    /// Run the local AI-generated-image classifier (requires the `ai`
-    /// Cargo feature and an ONNX model; see --ai-model)
+    /// Run the local AI-generated-image classifier (uses the built-in model)
     #[arg(long)]
     ai: bool,
 
-    /// Path to the ONNX AI-detector model (implies --ai). Defaults to
-    /// $MADANY_AI_MODEL or ./ai-detector.onnx when omitted.
+    /// Override the ONNX AI-detector model (implies --ai). Defaults to a
+    /// built-in model, or $MADANY_AI_MODEL / ./ai-detector.onnx if present.
     #[arg(long, value_name = "PATH")]
     ai_model: Option<PathBuf>,
 
@@ -124,23 +123,7 @@ fn main() {
 
     // Load the AI model once, before any file is processed. A missing or
     // invalid model is a hard error: the user explicitly asked for AI.
-    let ai_engine: Option<Arc<ai::AiEngine>> = if args.ai {
-        let model_path = args.ai_model.clone().unwrap_or_else(ai::default_model_path);
-        match ai::AiEngine::load(&model_path) {
-            Ok(engine) => Some(Arc::new(engine)),
-            Err(e) => {
-                eprintln!(
-                    "{} Failed to load AI model '{}': {}",
-                    "ERROR".red().bold(),
-                    model_path.display(),
-                    e
-                );
-                process::exit(1);
-            }
-        }
-    } else {
-        None
-    };
+    let ai_engine: Option<Arc<ai::AiEngine>> = load_ai_engine(&args);
 
     let jobs = args.jobs.unwrap_or_else(|| {
         std::thread::available_parallelism()
@@ -262,14 +245,17 @@ fn load_ai_engine(args: &Args) -> Option<Arc<ai::AiEngine>> {
     if !args.ai {
         return None;
     }
-    let model_path = args.ai_model.clone().unwrap_or_else(ai::default_model_path);
-    match ai::AiEngine::load(&model_path) {
+    let result = match &args.ai_model {
+        Some(path) => ai::AiEngine::load(path).map_err(|e| (format!("'{}'", path.display()), e)),
+        None => ai::AiEngine::load_default().map_err(|e| ("built-in/default".to_string(), e)),
+    };
+    match result {
         Ok(engine) => Some(Arc::new(engine)),
-        Err(e) => {
+        Err((label, e)) => {
             eprintln!(
-                "{} Failed to load AI model '{}': {}",
+                "{} Failed to load AI model {}: {}",
                 "ERROR".red().bold(),
-                model_path.display(),
+                label,
                 e
             );
             process::exit(1);

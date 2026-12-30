@@ -24,11 +24,11 @@ struct Args {
     #[arg(short, long)]
     verbose: bool,
 
-    /// Run the local AI-generated-image classifier (requires the `ai` feature)
+    /// Run the local AI-generated-image classifier (uses the built-in model)
     #[arg(long)]
     ai: bool,
 
-    /// Path to the ONNX AI-detector model (implies --ai)
+    /// Override the ONNX AI-detector model (implies --ai)
     #[arg(long, value_name = "PATH")]
     ai_model: Option<PathBuf>,
 
@@ -50,17 +50,19 @@ fn main() {
 
     let wants_ai = args.ai || args.ai_model.is_some();
     let ai_engine: Option<Arc<madany::AiEngine>> = if wants_ai {
-        let model_path = args
-            .ai_model
-            .clone()
-            .unwrap_or_else(madany::ai::default_model_path);
-        match madany::AiEngine::load(&model_path) {
+        let result = match &args.ai_model {
+            Some(path) => madany::AiEngine::load(path)
+                .map_err(|error| (format!("'{}'", path.display()), error)),
+            None => madany::AiEngine::load_default()
+                .map_err(|error| ("built-in/default".to_string(), error)),
+        };
+        match result {
             Ok(engine) => Some(Arc::new(engine)),
-            Err(error) => {
+            Err((label, error)) => {
                 eprintln!(
-                    "{} Failed to load AI model '{}': {}",
+                    "{} Failed to load AI model {}: {}",
                     "ERROR".red().bold(),
-                    model_path.display(),
+                    label,
                     error
                 );
                 process::exit(1);
