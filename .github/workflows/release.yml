@@ -106,6 +106,13 @@ jobs:
             done
           fi
 
+      - name: Free disk space (macOS)
+        # The embedded AI model makes build artifacts large; reclaim the
+        # target dir before DMG packaging so macOS runners have room.
+        if: matrix.os_name == 'macos'
+        shell: bash
+        run: rm -rf target
+
       - name: Package Windows zip
         if: matrix.os_name == 'windows'
         shell: pwsh
